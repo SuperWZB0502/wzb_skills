@@ -261,7 +261,7 @@ def check_html(html,output_dir):
         kernels = {}
         with (out/'unified_report.json').open('rb') as handle:
             options=next(ijson.items(handle,'analysis_options'),{})
-            expected_streams=['communication'] if options.get('communication_only') else ['compute','communication','free']
+            expected_streams=['communication'] if options.get('communication_only') else ['compute','communication','uncovered_communication','free']
             handle.seek(0)
             for event in ijson.items(handle,'events.item'):
                 event_id = str(event['event_id'])
@@ -275,6 +275,13 @@ def check_html(html,output_dir):
         lanes=root.locator('[data-lane-label]').evaluate_all('items => [...new Set(items.map(e => e.dataset.laneLabel))]')
         if root.locator('[data-stage-row]').count() and set(lanes)!=set(expected_streams):
             errors.append(f'初始泳道{lanes}与预期{expected_streams}不符')
+        if not options.get('communication_only'):
+            for row in root.locator('[data-stage-row]').all():
+                order = row.locator('[data-lane-label]').evaluate_all(
+                    'nodes => [...new Set(nodes.map(node => node.dataset.laneLabel))]'
+                )
+                if order != expected_streams:
+                    errors.append(f'初始泳道次序不符：{order}')
         actual=int(root.locator('[data-pp=total-count]').inner_text())
         if actual!=expected:errors.append(f'图中事件计数{actual}与当前Step来源{expected}不符')
         expected_domains=len(DOMAINS)+int(bool(load_json(out/'unified_summary.json').get('stats',{}).get('by_domain',{}).get('unresolved')))

@@ -44,7 +44,7 @@ def verify(output_dir):
     available = {}
     for event in report['events']:
         by_rank[str(event['rank'])].append(event)
-        assert event['kind'] in ('compute', 'copy', 'free')
+        assert event['kind'] in ('compute', 'copy', 'free', 'uncovered_communication')
         assert event['event_id'] == f"{event['kind']}:{event['rank']}:{event['source_ordinal']}"
         assert Decimal(event['absolute_start_us']) - Decimal(report['time_origin_us']) == Decimal(event['start_us'])
         assert Decimal(event['end_us']) - Decimal(event['start_us']) == Decimal(event['duration_us'])
@@ -52,6 +52,8 @@ def verify(output_dir):
         if event['kind'] == 'free':
             assert event['stack_status'] == 'not_applicable'
             free[(str(event['rank']), event['step'])] += Decimal(event['duration_us'])
+        elif event['kind'] == 'uncovered_communication':
+            assert event['stack_status'] == 'not_applicable'
         else:
             assert event['stack_status'] in ('available', 'unavailable')
             if event['stack_status'] == 'available': available[event['event_id']] = event['stack_id']
@@ -205,6 +207,10 @@ def verify(output_dir):
             if event['kind'] == 'free':
                 assert metadata['processes'][event['pid']] == 'Overlap Analysis'
                 assert event['name'] == 'Free' or metadata['threads'][event['pid'] + ':' + event['tid']] == 'Free'
+            elif event['kind'] == 'uncovered_communication':
+                assert metadata['processes'][event['pid']] == 'Overlap Analysis'
+                track = metadata['threads'].get(event['pid'] + ':' + event['tid']) or event['name']
+                assert track.casefold() == 'communication(not overlapped)'
         trace = next(Path(p['path']) for p in row['fingerprint'] if Path(p['path']).name == 'trace_view.json')
         with (trace.parent / 'step_trace_time.csv').open(encoding='utf-8-sig', newline='') as stream:
             for csv_row in csv.DictReader(stream):

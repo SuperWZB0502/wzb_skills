@@ -133,11 +133,11 @@ python3 "$SKILL_DIR/scripts/assemble_report.py" \
 
 正常生成自动启用列式压缩，不需要新增参数。已有数据执行统一入口`--render-only`，不重新扫描trace；第一次迁移重新编码载荷，后续命中载荷缓存仍读取最新模板。浏览器支持gzip DecompressionStream即可，正常生成不需要Playwright、psutil或Node。
 
-可选全量无损核对（只读已有产物）：
+可选全量无损核对使用独立时间轴 HTML。合并报告会将本机路径替换为可移植路径。
 
 ```bash
 python3 "$SKILL_DIR/scripts/features/parallel/script/validate_html_payload.py" \
-  --html "/path/to/analysis-result/report.html" \
+  --html "/path/to/analysis-result/parallel/report.html" \
   --output-dir "/path/to/analysis-result/parallel"
 ```
 

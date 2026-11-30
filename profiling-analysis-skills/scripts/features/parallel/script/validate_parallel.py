@@ -42,7 +42,7 @@ def validate(output_dir,deep=False,communication_only=False):
             if e['kind']=='communication':actual_domains[e['domain']]+=1
             if D(e['start_us'])+D(e['duration_us'])!=D(e['end_us']):errors.append(f'时间不闭合：{identity}')
             if D(e['absolute_start_us'])-origin!=D(e['start_us']):errors.append(f'时间原点不一致：{identity}')
-            if e['kind']!='free':stack_status_counts[e.get('stack_status','unavailable')]+=1
+            if e.get('stack_status')!='not_applicable':stack_status_counts[e.get('stack_status','unavailable')]+=1
             if e.get('stack_id'):actual_stacks.add(e['stack_id'])
             if identity in marker_ids:marker_events[identity]=e
             if e['kind']=='compute' and 'adam' in e['name'].lower():adam_events[(int(e['rank']),str(e['step']))].add(identity)
@@ -86,7 +86,7 @@ def validate(output_dir,deep=False,communication_only=False):
     unknown_micro=[{'scope':key,**count} for key,count in counts.items() if mbn is not None and (count['f']!=mbn or count['b']!=mbn)]
     requested=stack_status_counts['available']+stack_status_counts['unavailable']
     stack_percent=format(D(stack_status_counts['available'])*100/D(requested),'.2f') if requested else None
-    result={'stack_status_counts':dict(stack_status_counts),'stack_available_percent':stack_percent,'stack_ratio_scope':'已请求调用栈分析的非Free事件，包含通信/计算/拷贝', 'schema_version':1,'passed':not errors,'level':'deep' if deep else 'standard','event_count':checked,'by_kind':dict(actual),'by_domain':dict(actual_domains),'by_step':{k:dict(v) for k,v in by_step.items()},
+    result={'stack_status_counts':dict(stack_status_counts),'stack_available_percent':stack_percent,'stack_ratio_scope':'通信、计算与拷贝算子的调用栈关联情况', 'schema_version':1,'passed':not errors,'level':'deep' if deep else 'standard','event_count':checked,'by_kind':dict(actual),'by_domain':dict(actual_domains),'by_step':{k:dict(v) for k,v in by_step.items()},
         'raw_communication_events':raw_count,'unresolved_events':domain_counts.get('unresolved',source_count-sum(domain_counts.values())),'expected_mbn':mbn,'incomplete_micro_scopes':unknown_micro,
         'phase_marker_checks':marker_checks,'free_status':free['status'],'free_checks':free.get('checks',[]),'notes':notes,'errors':errors[:100]}
     write_json(out/'validation.json',result);return result
