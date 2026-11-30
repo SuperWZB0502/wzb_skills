@@ -38,7 +38,7 @@ def main(argv=None):
     parser.add_argument('--group', action='append')
     parser.add_argument('--name')
     parser.add_argument('--step')
-    parser.add_argument('--kind', action='append', choices=['compute', 'communication', 'copy', 'free'])
+    parser.add_argument('--kind', action='append', choices=['compute', 'communication', 'uncovered_communication', 'copy', 'free'])
     parser.add_argument('--domain', action='append', choices=['PP', 'DP', 'EP', 'CP', 'TP', 'GLOBAL'])
     parser.add_argument('--category', action='append', help='仅全局总览的通信分类')
     parser.add_argument('--start-us')

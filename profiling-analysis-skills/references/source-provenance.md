@@ -42,3 +42,5 @@ python3 "$SKILL_DIR/scripts/features/parallel/script/sync_mindstudio_timeline.py
 ```
 
 运行报告生成时使用随包的资源，无需下载或构建 MindStudio。逐层归属缓存在 `parallel/layer_markers.json` 并嵌入离线 HTML。
+
+未掩盖通信沿用 `SystemViewOverallTextRepo.cpp` 的 `QueryCommunicationOverlapOverallInfos` 与 `TextSqlConstant.h` 的 `GetOverlapAnalysisTextSqlByType`，按 `Communication(Not Overlapped)` 线程读取片段。TEXT 适配器使用 trace 的进程与线程元数据，在对应 rank 的 `Overlap Analysis` 下保留各片段的起止。区间与普通通信算子分别保留。

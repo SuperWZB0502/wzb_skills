@@ -22,7 +22,7 @@ def capabilities(out,probe,communication_only,validation):
         c['pp_topology']={'status':'not_applicable' if dimensions=={1} else 'partial','reason':'PP=1时不需要跨卡PP组；其他情况下无PP证据则保留未知，继续处理其他域。'}
     missing={g['group_id']:g.get('missing_ranks',[]) for g in pp['groups'] if g.get('missing_ranks')}
     if missing:c['pp_sampling']={'status':'partial','reason':str(missing),'action':'需要完整跨stage记录时补充缺少rank的采集。'}
-    for kind in ('compute','copy','free'):
+    for kind in ('compute','copy','free','uncovered_communication'):
         c[kind]={'status':'not_requested' if communication_only else 'complete' if stats.get('by_kind',{}).get(kind,0)>0 else 'partial','reason':f'{stats.get("by_kind",{}).get(kind,0)}个已记录事件；0或缺失不补造。'}
     if communication_only:c['python_stacks']={'status':'not_requested','reason':'communication-only模式跳过调用链关联。'}
     else:

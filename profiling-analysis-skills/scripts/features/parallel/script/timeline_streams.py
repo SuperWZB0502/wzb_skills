@@ -22,7 +22,9 @@ import re
 import sys
 import time
 
-VERSION = 4
+VERSION = 5
+UNCOVERED_TRACK = 'Communication(Not Overlapped)'
+OVERLAP_KINDS = {'free', 'uncovered_communication'}
 RAW_INDEX_VERSION = 1
 FLOW_CATEGORIES = {'HostToDevice', 'async_npu', 'async_mindspore', 'async_task_queue'}
 COPY = re.compile(r'memcpy|memmove|memset|memory[_ ]?copy|(?:^|[_ :])(?:h2d|d2h|d2d)(?:$|[_ :])', re.I)
@@ -537,6 +539,14 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
     free_nodes = [n for track, values in nodes.items() if processes.get(track[0]) == 'Overlap Analysis'
                   for n in values if n.name.casefold() == 'free' or threads.get(track, '').casefold() == 'free']
     targets.extend(('free', n) for n in free_nodes)
+    # Insight TEXT selects Overlap Analysis slices by thread name (TextSqlConstant.h).
+    for track, values in nodes.items():
+        if processes.get(track[0]) != 'Overlap Analysis':
+            continue
+        name = threads.get(track, '').casefold()
+        targets.extend(('uncovered_communication', node) for node in values
+                       if name == UNCOVERED_TRACK.casefold()
+                       or (not name and node.name.casefold() == UNCOVERED_TRACK.casefold()))
     target_ordinals = {n.ordinal for _, n in targets} | set(comm_targets)
     selected_nodes = {n.ordinal: n for values in nodes.values() for n in values if n.ordinal in target_ordinals}
     cpu_tracks = {track: values for track, values in nodes.items() if _cpu(processes.get(track[0], ''), labels.get(track[0], ''))}
@@ -554,7 +564,11 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
     events = []
     for kind, node in targets:
         identity = f'{kind}:{rank}:{node.ordinal}'
-        association = associator.associate(node, identity) if kind != 'free' else {'status': 'not_applicable', 'reason': 'Overlap Analysis Free is an aggregate interval, not an executed operator'}
+        if kind in OVERLAP_KINDS:
+            association = {'status': 'not_applicable',
+                           'reason': 'Overlap Analysis 原始汇总区间，无单算子调用栈。'}
+        else:
+            association = associator.associate(node, identity)
         event = {'event_id': identity, 'kind': kind, 'rank': rank, 'stage': stage, 'pp_stage': stage,
                  'step': _step(node.begin, steps), 'pid': node.pid, 'tid': node.tid, 'name': node.name,
                  'absolute_start_us': format(origin + Decimal(node.begin) / SCALE, 'f'),
@@ -564,8 +578,7 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
         for key in ('stack_truncated', 'stack_association', 'association_type'):
             if key in association: event[key] = association[key]
         if association.get('reason'): event['stack_reason'] = association['reason']
-        if kind != 'free': event['association_id'] = identity
-        else: event['stack_reason'] = association['reason']
+        if kind not in OVERLAP_KINDS: event['association_id'] = identity
         if node.args: event['args'] = node.args
         if kind == 'copy':
             event['memory_operation'] = 'Memset' if re.search(r'memset', node.name + str(node.args or {}), re.I) else 'Memcpy'
@@ -685,7 +698,7 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
     result = {'schema_version': VERSION, 'time_origin_us': str(origin), 'time_unit': 'us',
         'events': [], 'stacks': {}, 'communication_stacks': {}, 'micro_stacks': {}, 'rank_info': {},
         'sources': [], 'notes': ['计算泳道只选真实Ascend Hardware主计算stream；Copy保留所有真实hardware stream上的内存操作。',
-            'Free直接提取Overlap Analysis原区间，不从空白位置猜测。',
+            '未掩盖通信和 Free 直接提取 Overlap Analysis 原始区间。',
             'Python栈仅经原flow端点、相同track包含层级或原始显式callstack建立；缺乏证据时显示unavailable。',
             'association_type=flow_source_point表示原始flow下发时刻的Python栈；来源是零长度因果点，不伪装为完整调用区间。',
             '详细关联及原节点证据另存associations.jsonl.gz；HTML不携带全部CPU事件。'], 'warnings': []}

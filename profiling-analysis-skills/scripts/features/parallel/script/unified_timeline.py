@@ -24,7 +24,7 @@ def _attach_stack(event, association):
 
 
 def build_unified_report(pp_report, domain_reports, streams, markers=None):
-    """Return one graph with six domain filters and four independent lane types."""
+    """Return one graph with domain filters and independent lane types."""
     from timeline_colors import color_config
     markers = markers or {}
     steps = pp_report['steps']
@@ -53,7 +53,7 @@ def build_unified_report(pp_report, domain_reports, streams, markers=None):
         if str(original['step']) not in steps:
             continue
         event = dict(original)
-        if event['kind'] not in ('compute', 'copy', 'free'):
+        if event['kind'] not in ('compute', 'copy', 'free', 'uncovered_communication'):
             raise ValueError(f'不支持的设备流类型：{event["kind"]}')
         if event['event_id'] in seen:
             raise ValueError(f'统一时间线的设备事件ID重复：{event["event_id"]}')
@@ -94,11 +94,12 @@ def build_unified_report(pp_report, domain_reports, streams, markers=None):
         regions.append(region)
     counts = Counter(event['kind'] for event in events)
     domain_counts = Counter(event['domain'] for event in events if event['kind'] == 'communication')
-    stack_counts = Counter(event.get('stack_status', 'unavailable') for event in events if event['kind'] != 'free')
+    stack_counts = Counter(event.get('stack_status', 'unavailable') for event in events
+                           if event.get('stack_status') != 'not_applicable')
     notes = [
-        '计算、通信、拷贝与Free各自分行显示，区间可以相互重叠，不按上下行相加解释为端到端时间。',
+        '计算、通信、未掩盖通信、拷贝与 Free 各自分行显示。未掩盖通信区间与通信流的数据有重叠。',
         '计算流采用每卡Ascend Hardware中计算任务最密集的真实stream；拷贝包括主stream与独立stream中的实际copy任务。',
-        'Free来自已有Overlap Analysis记录，不由图中白色背景推断。',
+        '未掩盖通信和 Free 来自 Overlap Analysis 的原始记录。',
         '灰色micro为已验证调度示意；详情起止及跨度对应显示边界，原始设备计算片段保留在PP报告中。',
         'Python栈仅使用可验证的关联证据；未找到关联时显示原因，不以最近或设备执行时CPU重叠调用代替。',
         '未确认通信保留在domains/unresolved及统一图的未确认选项，不强行归域或静默丢弃。',
