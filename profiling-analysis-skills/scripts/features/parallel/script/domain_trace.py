@@ -11,8 +11,11 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import re
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from trace_records import iter_trace as _iter_trace
 
-VERSION = 2
+VERSION = 3
 CATEGORIES = ('TP', 'CP', 'EP', 'DP', 'PP', 'Grad AR', '其他通信')
 GROUP_LANE = re.compile(r'^(?:\d+:)?Group (.+) Communication$')
 STEP = re.compile(r'ProfilerStep(?:#|\s*)(\d+)')
@@ -57,23 +60,6 @@ def _time(value):
 def _fingerprint(paths):
     return [{'path': str(p.resolve()), 'size': p.stat().st_size,
              'mtime_ns': p.stat().st_mtime_ns} for p in paths]
-
-
-def _iter_trace(path):
-    try:
-        import ijson
-    except ImportError as exc:
-        raise RuntimeError('Communication extraction requires ijson: pip install ijson') from exc
-    with path.open('rb') as stream:
-        first = b''
-        while not first:
-            chunk = stream.read(4096)
-            if not chunk:
-                raise ValueError(f'Empty profiler trace: {path}')
-            first = chunk.lstrip()
-        prefix = 'traceEvents.item' if first.startswith(b'{') else 'item'
-        stream.seek(0)
-        yield from ijson.items(stream, prefix)
 
 
 def _stream_rank(trace, metadata, rank, seeded=None):

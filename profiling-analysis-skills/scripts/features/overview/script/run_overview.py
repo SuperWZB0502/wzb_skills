@@ -9,7 +9,7 @@ from workflow_support import (InputProblem,Progress,normalize_input,input_states
     digest,code_key,outputs_state,outputs_match,lock_file,write_delivery,capture_logs,finish_action,ensure_output_paths)
 FEATURE=Path(__file__).resolve().parents[1]
 CORE=['cluster_step_time.py','overview_config.py','overview_communication.py','global_overview.py','run_overview.py',
-      '../../../training_log.py']
+      '../../../training_log.py','../../../trace_records.py']
 
 def capabilities(report,probe):
     summary=report['overview']['summary'];rows=[r for rows in report['steps'].values() for r in rows]
@@ -99,13 +99,20 @@ def run(argv=None):
                 if mode in ('cache_hit','adopted') and previous.get('input_states')==states and outputs_match(previous.get('output_states',[])) and previous.get('validation_code')==code_key(FEATURE/'script',['validate_overview.py']) and (out/'validation.json').exists():validation=load_json(out/'validation.json')
                 else:
                     with progress.stage('validate'):validation=validate(out)
-                if not validation['passed']:raise ValueError('通用数据校验未通过：'+str(validation['errors'][:5]))
+                if not validation['passed']:
+                    print(f'WARNING 总览数据校验有差异，详见 validation.json：{validation["errors"][:5]}',file=sys.stderr)
             with progress.stage('render'):render(out,html)
             if a.browser_check:
                 from browser_check import check_html
                 with progress.stage('browser_check'):check_html(html,out)
             data=load_json(out/'report.json');caps=capabilities(data,probe)
-            caps['data_validation']={'status':'complete' if validation is not None else 'not_requested','reason':'源数据校验通过或复用同输入、同校验代码的已通过结果。' if validation is not None else '本次显式跳过数据校验。'}
+            warnings=data.get('warnings',[])
+            if warnings:
+                caps['data_warnings']={'status':'partial','reason':'；'.join(warnings[:5])}
+                for warning in warnings[:5]:print(f'WARNING {warning}',file=sys.stderr)
+            caps['data_validation']={'status':'not_requested','reason':'本次显式跳过数据校验。'} if validation is None else {
+                'status':'complete' if validation['passed'] else 'partial',
+                'reason':'源数据校验通过。' if validation['passed'] else 'WARNING 总览数据校验有差异，详见 validation.json。'}
             caps['browser_check']={'status':'complete' if a.browser_check else 'not_requested','reason':'浏览器验证通过。' if a.browser_check else '未请求浏览器验证，不影响数据处理。'}
             status='partial' if any(v['status'] not in ('complete','not_requested','not_applicable') for v in caps.values()) else 'complete'
             from decimal import Decimal

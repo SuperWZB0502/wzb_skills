@@ -101,7 +101,7 @@ def build_unified_report(pp_report, domain_reports, streams, markers=None):
         '计算流采用每卡Ascend Hardware中计算任务最密集的真实stream；拷贝包括主stream与独立stream中的实际copy任务。',
         '未掩盖通信和 Free 来自 Overlap Analysis 的原始记录。',
         '灰色micro为已验证调度示意；详情起止及跨度对应显示边界，原始设备计算片段保留在PP报告中。',
-        'Python栈仅使用可验证的关联证据；未找到关联时显示原因，不以最近或设备执行时CPU重叠调用代替。',
+        'Python 栈分为原始记录关联和离线算子序列匹配。只有框架下发链时单独展示。',
         '未确认通信保留在domains/unresolved及统一图的未确认选项，不强行归域或静默丢弃。',
         '计算、拷贝、Free沿用原工具普通Timeline的名称哈希与浅色主题12色色板；通信域按用户示意图固定配色。',
     ] + list(streams.get('notes', [])) + list(markers.get('notes', []))

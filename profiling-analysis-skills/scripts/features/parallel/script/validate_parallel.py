@@ -84,9 +84,10 @@ def validate(output_dir,deep=False,communication_only=False):
     mbn=pp.get('micro_configuration',{}).get('expected_mbn')
     counts=pp.get('enrichment_stats',{}).get('phase_counts',{})
     unknown_micro=[{'scope':key,**count} for key,count in counts.items() if mbn is not None and (count['f']!=mbn or count['b']!=mbn)]
-    requested=stack_status_counts['available']+stack_status_counts['unavailable']
-    stack_percent=format(D(stack_status_counts['available'])*100/D(requested),'.2f') if requested else None
-    result={'stack_status_counts':dict(stack_status_counts),'stack_available_percent':stack_percent,'stack_ratio_scope':'通信、计算与拷贝算子的调用栈关联情况', 'schema_version':1,'passed':not errors,'level':'deep' if deep else 'standard','event_count':checked,'by_kind':dict(actual),'by_domain':dict(actual_domains),'by_step':{k:dict(v) for k,v in by_step.items()},
+    with_frames=stack_status_counts['available']+stack_status_counts['sequence_matched']
+    requested=with_frames+stack_status_counts['unavailable']
+    stack_percent=format(D(with_frames)*100/D(requested),'.2f') if requested else None
+    result={'stack_status_counts':dict(stack_status_counts),'stack_available_percent':stack_percent,'stack_ratio_scope':'通信、计算与拷贝算子的 Python 调用栈覆盖率，含序列匹配', 'schema_version':1,'passed':not errors,'level':'deep' if deep else 'standard','event_count':checked,'by_kind':dict(actual),'by_domain':dict(actual_domains),'by_step':{k:dict(v) for k,v in by_step.items()},
         'raw_communication_events':raw_count,'unresolved_events':domain_counts.get('unresolved',source_count-sum(domain_counts.values())),'expected_mbn':mbn,'incomplete_micro_scopes':unknown_micro,
         'phase_marker_checks':marker_checks,'free_status':free['status'],'free_checks':free.get('checks',[]),'notes':notes,'errors':errors[:100]}
     write_json(out/'validation.json',result);return result

@@ -55,13 +55,19 @@ def verify(output_dir):
         elif event['kind'] == 'uncovered_communication':
             assert event['stack_status'] == 'not_applicable'
         else:
-            assert event['stack_status'] in ('available', 'unavailable')
+            assert event['stack_status'] in ('available', 'sequence_matched', 'unavailable')
             if event['stack_status'] == 'available': available[event['event_id']] = event['stack_id']
+            elif event['stack_status'] == 'sequence_matched':
+                assert event['association_type'] == 'sequence_match' and event['stack_id'] in report['stacks']
+                assert event['stack_evidence']['matching_operators'] >= 5
             else: assert event.get('stack_reason')
     for collection in ('communication_stacks', 'micro_stacks'):
         for identity, item in report[collection].items():
-            assert item['status'] in ('available', 'unavailable')
+            assert item['status'] in ('available', 'sequence_matched', 'unavailable')
             if item['status'] == 'available': available[identity] = item['stack_id']
+            elif item['status'] == 'sequence_matched':
+                assert collection == 'communication_stacks' and item['association_type'] == 'sequence_match'
+                assert item['stack_id'] in report['stacks'] and item['stack_evidence']['matching_operators'] >= 5
             else: assert item.get('reason')
     for identity, stack_id in available.items(): assert stack_id in report['stacks']
     checked = set(); partial_checked = set(); path_categories = Counter(); stack_boundaries = Counter(); processes_by_rank = {}; tlv_checked = 0
@@ -125,7 +131,13 @@ def verify(output_dir):
                         for point, node in [(edge['source_point'], source), (edge['target_point'], destination)]:
                             assert (point[1], point[2]) == (node['pid'], node['tid'])
                             assert Decimal(node['start_us']) * 1000 <= Decimal(str(point[3])) <= Decimal(node['end_us']) * 1000
-                        assert Decimal(str(edge['source_point'][3])) <= Decimal(str(edge['target_point'][3]))
+                        if edge['target_mapping'] == 'unique original torch_to_npu endpoint on exact device start':
+                            recorded = data['torch_dispatch'][identity]
+                            assert edge['category'] == 'async_npu' and edge['flow_id'] == recorded['flow_id']
+                            assert edge['source_point'] == recorded['source_point'] and edge['target_point'] == recorded['target_point']
+                            assert Decimal(destination['start_us']) * 1000 == Decimal(str(edge['target_point'][3]))
+                        else:
+                            assert Decimal(str(edge['source_point'][3])) <= Decimal(str(edge['target_point'][3]))
                         if 'connection_id' in edge:
                             assert str(source.get('correlation', {}).get('connection_id')) == str(edge['connection_id'])
                             assert str(destination.get('correlation', {}).get('connection_id')) == str(edge['connection_id'])
@@ -137,8 +149,8 @@ def verify(output_dir):
                 assert downstream['ordinal'] == origin['ordinal']
             for identity, proof in data.get('unavailable_associations', {}).items():
                 item = report['communication_stacks'].get(identity, report['micro_stacks'].get(identity))
-                assert item and item['status'] == 'unavailable' and identity not in available
-                assert 'stack_id' not in item
+                assert item and item['status'] in ('unavailable', 'sequence_matched') and identity not in available
+                if item['status'] == 'unavailable': assert 'stack_id' not in item
                 assert item.get('known_flow_hops', 0) == len(proof['flow_path'])
                 downstream = nodes[proof['target_node']]
                 if identity in raw_comm:

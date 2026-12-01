@@ -69,6 +69,17 @@ python3 "$SKILL_DIR/scripts/query_evidence.py" --output-dir /data/reports/job --
 
 默认feature=parallel，时间为公共原点相对us；absolute选项使用绝对us。contained只返回完整落入时间区间的事件。组ID使用完整字符串，name为名称子串。truncated表示结果超过上限，不等于源数据没有其他事件。overview时间查询要求absolute，不能把图中相对区间直接用于它。
 
+## Python 调用栈参考
+
+用与目标相同的模型代码、输入和并行配置，对目标 Rank 采集第一个完整 micro 的正反向，启用框架的 `with_stack`。若使用带采集入口修订的 VeOmni HY106，给原训练命令加 `--profile-with-stack`，并用 `--profile-start-step N --profile-end-step N+1` 指定一个完整 Step，其中结束步填写实际整数。保持原来的 profiling 模式和采集 Rank，导出 TEXT 后核对 `capture_config.json` 的 `with_stack`。
+
+```bash
+python3 "$SKILL_DIR/scripts/run_analysis.py" --features parallel --profiling /data/with-stack --output-dir /data/reference
+python3 "$SKILL_DIR/scripts/run_analysis.py" --features parallel --profiling /data/target --output-dir /data/analysis --stack-reference /data/reference/parallel/streams/stack_reference.json
+```
+
+同一次采集包含多次正反向时，入口可直接从首个完整 micro 建库并匹配后续序列。空参考文件表示采集未提供可关联的 Python 帧或未识别到成对的 micro。输出在 `parallel/streams/`，`stack_reference.json` 仅含直接关联的帧。报告区分直接栈、序列匹配栈与框架下发链。
+
 ## 确认通信语义后的映射
 
 正常不提供映射；只有元数据/调用证据明确且现有规则未覆盖时使用`--domain-roles /path/to/roles.json`。示例：

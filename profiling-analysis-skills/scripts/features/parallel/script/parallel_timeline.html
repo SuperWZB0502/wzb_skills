@@ -346,7 +346,24 @@ function initializeControls(){initializeStats();
 __DETAIL_UI__
 __INTERACTION_UI__
 function frameText(frame){if(typeof frame==='string')return frame;const file=frame.file||frame.filename||frame.path,functionName=frame.function||frame.function_name||frame.name,line=frame.line??frame.line_number??frame.lineno;if(file||functionName)return(file||'')+(line!=null?':'+line:'')+(functionName?' · '+functionName:'');return JSON.stringify(frame);}
-function showStack(event){if(data.analysis_options?.communication_only){q('stack-panel').open=false;q('partial-chain').hidden=true;q('stack-status').textContent='（未请求）';q('stack').textContent='本次仅导出通信数据，未解析调用栈。需要调用栈时请生成完整报告。';return;}const chain=Array.isArray(event?.partial_chain)?event.partial_chain:[],hasPartial=event?.association_type==='partial_flow'||event?.stack_status==='partial_flow'||chain.length>0;q('partial-chain').hidden=!chain.length;q('chain').textContent=chain.length?[(event.association_type?'链路类型：'+event.association_type:''),(event.known_flow_hops!=null?'已验证跳数：'+event.known_flow_hops:''),...chain.map(frameText)].filter(Boolean).join('\n'):'';const entry=event?.stack_id!=null?data.stack_table?.[String(event.stack_id)]:null,frames=entry?.frames||[];q('stack-panel').open=false;q('stack-status').textContent=frames.length?'（'+frames.length+' 帧）':hasPartial?'（已定位部分下发链，缺少Python关联）':event?.stack_status==='not_applicable'?'（不适用）':'（未确认）';q('stack').textContent=frames.length?['关联：'+(entry.association||event.stack_status||'已提供'),entry.evidence?'证据：'+(typeof entry.evidence==='string'?entry.evidence:JSON.stringify(entry.evidence)):'',...frames.map(frameText)].filter(Boolean).join('\n'):(hasPartial?'已定位部分下发链，缺少Python关联。':event?.stack_status==='not_applicable'?'Overlap Analysis 原始汇总区间，无单算子调用栈。':'当前事件无可验证的 Python 调用栈。')+(event?.stack_status?' 状态：'+event.stack_status:'')+(event?.stack_reason?'\n原因：'+event.stack_reason:'');}
+function showStack(event){
+ const panel=q('stack-panel'),status=q('stack-status'),content=q('stack'),chainPanel=q('partial-chain');
+ if(data.analysis_options?.communication_only){panel.open=false;chainPanel.hidden=true;status.textContent='（未请求）';content.textContent='本次仅导出通信，未解析调用栈。';return;}
+ const chain=Array.isArray(event?.partial_chain)?event.partial_chain:[];
+ const entry=data.stack_table?.[event?.stack_id],frames=entry?.frames||[];
+ const matched=event?.association_type==='sequence_match',evidence=event?.stack_evidence;
+ chainPanel.hidden=!chain.length;
+ q('chain').textContent=chain.map(frameText).join('\n');
+ panel.open=Boolean(frames.length||chain.length);
+ if(frames.length){
+  status.textContent=matched?'（序列匹配 · '+frames.length+' 帧）':'（直接关联 · '+frames.length+' 帧）';
+  const source=matched&&evidence?'参考事件 '+evidence.reference_event_id+' · '+evidence.matching_operators+' 个连续算子一致':entry.association;
+  content.textContent=[source,matched?evidence?.reference_module:entry.evidence,...frames.map(frameText)].filter(Boolean).join('\n');
+ }else{
+  status.textContent=chain.length?'（框架下发链）':event?.stack_status==='not_applicable'?'（不适用）':'（缺少 Python 帧）';
+  content.textContent=event?.stack_reason||'当前事件缺少可关联的 Python 帧。';
+ }
+}
 function usToNs(value){const raw=String(value),negative=raw.startsWith('-'),text=negative?raw.slice(1):raw,[whole,fraction='']=text.split('.');let ns=BigInt(whole||'0')*1000n+BigInt((fraction+'000').slice(0,3));if(Number(fraction[3]||'0')>=5)ns++;return negative?-ns:ns;}
 function nsToUs(ns){const negative=ns<0n,raw=(negative?-ns:ns).toString().padStart(4,'0');return(negative?'-':'')+raw.slice(0,-3)+'.'+raw.slice(-3);}
 function locationText(info){const startNs=BigInt(Math.round(info.start*1000)),endNs=BigInt(Math.round(info.end*1000)),originNs=usToNs(data.time_origin_us||'0'),absoluteStartNs=info.absoluteStart?usToNs(info.absoluteStart):originNs+startNs,absoluteEndNs=info.absoluteEnd?usToNs(info.absoluteEnd):originNs+endNs;return['Profiling: '+data.profiling_path,'Step: '+q('step').value,'Stage / Rank: '+info.ranks.map(rank=>'Stage '+(stageOf(rank)??'?')+' / Rank '+rank).join(', '),'对象: '+info.label,'相对时间(us): ['+nsToUs(startNs)+', '+nsToUs(endNs)+']','绝对时间(us): ['+nsToUs(absoluteStartNs)+', '+nsToUs(absoluteEndNs)+']','持续时间(us): '+nsToUs(endNs-startNs),'相对时间(ns): ['+startNs+', '+endNs+']','绝对时间(ns): ['+absoluteStartNs+', '+absoluteEndNs+']','持续时间(ns): '+(endNs-startNs),'统一时间原点(us): '+data.time_origin_us].join('\n');}

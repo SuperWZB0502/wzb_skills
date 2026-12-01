@@ -11,8 +11,11 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import re
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from trace_records import iter_trace as _iter_trace
 
-VERSION = 1
+VERSION = 2
 CATEGORIES = ('TP', 'CP', 'EP', 'DP', 'PP', 'Grad AR', '其他通信')
 GROUP_LANE = re.compile(r'^Group (.+) Communication$')
 STEP = re.compile(r'ProfilerStep(?:#|\s*)(\d+)')
@@ -50,23 +53,6 @@ def _time(value):
 def _fingerprint(paths):
     return [{'path': str(p.resolve()), 'size': p.stat().st_size,
              'mtime_ns': p.stat().st_mtime_ns} for p in paths]
-
-
-def _iter_trace(path):
-    try:
-        import ijson
-    except ImportError as exc:
-        raise RuntimeError('Communication extraction requires ijson: pip install ijson') from exc
-    with path.open('rb') as stream:
-        first = b''
-        while not first:
-            chunk = stream.read(4096)
-            if not chunk:
-                raise ValueError(f'Empty profiler trace: {path}')
-            first = chunk.lstrip()
-        prefix = 'traceEvents.item' if first.startswith(b'{') else 'item'
-        stream.seek(0)
-        yield from ijson.items(stream, prefix)
 
 
 class TraceCollector:
@@ -311,7 +297,10 @@ def _union_duration(events):
 
 def _warm_communication(task):
     rank, folder, cache_dir, seed_dir = task
-    data, status, _, _ = _read_rank(rank, Path(folder), Path(cache_dir), Path(seed_dir) if seed_dir else None)
+    try:
+        data, status, _, _ = _read_rank(rank, Path(folder), Path(cache_dir), Path(seed_dir) if seed_dir else None)
+    except (OSError, ValueError):
+        return {'rank': rank, 'cache_status': 'unavailable'}
     return {'rank': rank, 'cache_status': status, 'event_count': len(data['events'])}
 
 
@@ -342,7 +331,11 @@ def collect_communication(profiling, rank_folders, config, cache_dir,
             list(pool.map(_warm_communication, [(int(r),str(f),str(cache_dir),str(seed_cache_dir) if seed_cache_dir else None) for r,f in sorted(rank_folders.items())]))
     for rank, folder in sorted(rank_folders.items()):
         rank = int(rank)
-        data, status, paths, warnings = _read_rank(rank, Path(folder), cache_dir, seed_cache_dir)
+        try:
+            data, status, paths, warnings = _read_rank(rank, Path(folder), cache_dir, seed_cache_dir)
+        except (OSError, ValueError) as error:
+            result['warnings'].append(f'卡号 {rank} 的通信 trace 无法读取，保留该卡可用的 Step 统计：{error}')
+            continue
         result['cache'][rank] = status
         result['warnings'].extend(warnings)
         result['sources'].extend(str(path) for path in paths)
