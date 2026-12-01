@@ -1,7 +1,7 @@
 """Data-driven overview validation, with no fixed dataset/rank/GBS/Step assertions."""
 import argparse
 import csv
-from decimal import Decimal as D
+from decimal import Decimal as D, InvalidOperation
 from pathlib import Path
 from workflow_support import load_json, write_json
 
@@ -14,7 +14,14 @@ def validate(output_dir):
     source_rows={}
     for src in report['sources']:
         with Path(src['csv']).open(encoding='utf-8-sig') as handle:
-            for row in csv.DictReader(handle):source_rows[(int(src['rank']),row['Step'])]=row
+            for row in csv.DictReader(handle):
+                step=(row.get('Step') or '').strip()
+                try:
+                    values=[D(row.get(key) or '') for key in ('Computing','Communication(Not Overlapped)','Overlapped','Communication','Free')]
+                except InvalidOperation:
+                    continue
+                if step and all(value.is_finite() and value>=0 for value in values):
+                    source_rows.setdefault((int(src['rank']),step),row)
     seen=set();mapping={'计算':'Computing','未掩盖通信':'Communication(Not Overlapped)','掩盖通信':'Overlapped','总通信':'Communication','Free':'Free'}
     comm=load_json(out/'communication_breakdown.json') if (out/'communication_breakdown.json').exists() else {}
     summary=report['overview']['summary'];pp=summary.get('PP');mbn=summary.get('MBN')

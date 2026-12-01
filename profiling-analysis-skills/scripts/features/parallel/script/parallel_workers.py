@@ -7,7 +7,11 @@ from pathlib import Path
 def _rank_input(task):
     from parallel_domain_split import read_rank
     rank,source,out,refresh=task
-    row,hit=read_rank(rank,source,Path(out)/'cache'/f'rank_{rank}.json',refresh)
+    try:
+        row,hit=read_rank(rank,source,Path(out)/'cache'/f'rank_{rank}.json',refresh)
+    except (OSError,ValueError):
+        # The coordinator handles unreadable ranks and records their failures.
+        return {'rank':rank,'cache_hit':False}
     return {'rank':rank,'cache_hit':hit,'events':len(row['events'])}
 
 def prepare_rank_inputs(sources,out,workers,refresh=False):

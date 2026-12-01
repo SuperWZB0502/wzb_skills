@@ -1,0 +1,61 @@
+"""Start an offline profiling report from a server terminal."""
+import argparse
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+def default_output(source):
+    from flat_export import identify_export
+
+    protected = identify_export(source) or (source if source.is_dir() else source.parent)
+    # A selected child may still be inside a profiler-owned rank directory.
+    for ancestor in protected.parents:
+        if ancestor.name.endswith(('_ascend_ms', '_ascend_pt')):
+            protected = ancestor
+    name = protected.name[:80] or 'profiling'
+    identity = sha256(str(source).encode('utf-8')).hexdigest()[:12]
+    return protected.parent / 'profiling-results' / f'{name}-{identity}'
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description='在 Linux 终端生成离线 Profiling HTML 报告。',
+        epilog='服务器端打印报告路径，可将 report.html 下载到本机浏览器查看。')
+    parser.add_argument('profiling', type=Path, help='采集目录，或算子 CSV/DB 文件')
+    parser.add_argument('--output-dir', type=Path, help='报告与缓存所在目录')
+    parser.add_argument('--features', choices=('all', 'overview', 'parallel', 'operator'),
+                        help='默认分析全部功能。直接传入文件时默认仅分析算子详情。')
+    parser.add_argument('--step', help='仅分析指定 Step')
+    parser.add_argument('--workers', type=int, help='逐卡并发数')
+    parser.add_argument('--log-dir', type=Path, help='单独保存的训练日志目录')
+    parser.add_argument('--stack-reference', type=Path, help='同配置采集的 Python 栈参考文件')
+    args = parser.parse_args(argv)
+
+    if sys.version_info < (3, 10):
+        parser.error('需要 Python 3.10+')
+    source = args.profiling.expanduser().resolve()
+    if not source.exists():
+        parser.error(f'输入不存在 {source}')
+    features = args.features or ('operator' if source.is_file() else 'all')
+    if source.is_file() and features != 'operator':
+        parser.error('单个 CSV/DB 文件仅支持 --features operator')
+    output = (args.output_dir or default_output(source)).expanduser().resolve()
+    print(f'采集输入 {source}\n解析输出 {output}', flush=True)
+    command = ['--profiling', str(source), '--output-dir', str(output), '--features', features]
+    for name in ('step', 'workers', 'log_dir', 'stack_reference'):
+        value = getattr(args, name)
+        if value is not None:
+            command.extend(('--' + name.replace('_', '-'), str(value)))
+    from run_analysis import main as analyze
+
+    try:
+        return analyze(command)
+    except OSError as error:
+        print(f'无法访问文件 {error}', file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -21,11 +21,13 @@ from pathlib import Path
 import re
 import sys
 import time
+sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
+from trace_records import iter_trace as _iter_trace
 
-VERSION = 5
+VERSION = 7
 UNCOVERED_TRACK = 'Communication(Not Overlapped)'
 OVERLAP_KINDS = {'free', 'uncovered_communication'}
-RAW_INDEX_VERSION = 1
+RAW_INDEX_VERSION = 2
 FLOW_CATEGORIES = {'HostToDevice', 'async_npu', 'async_mindspore', 'async_task_queue'}
 COPY = re.compile(r'memcpy|memmove|memset|memory[_ ]?copy|(?:^|[_ :])(?:h2d|d2h|d2d)(?:$|[_ :])', re.I)
 STACK_KEYS = ('callstack', 'call_stack', 'Call stack', 'Call Stack', 'stack', 'Python stack')
@@ -89,18 +91,6 @@ def _write_gzip(path, data):
     with gzip.open(temporary, 'wb', compresslevel=3) as stream:
         for chunk in iter_json_bytes(data):stream.write(chunk)
     temporary.replace(path)
-
-
-def _iter_trace(path):
-    import ijson
-    with path.open('rb') as stream:
-        first = b''
-        while not first:
-            chunk = stream.read(4096)
-            if not chunk: raise ValueError(f'Empty trace {path}')
-            first = chunk.lstrip()
-        stream.seek(0)
-        yield from ijson.items(stream, 'traceEvents.item' if first.startswith(b'{') else 'item')
 
 
 @dataclass(slots=True)
@@ -492,8 +482,29 @@ class Associations:
         self.memo[node.ordinal] = result
         return result
 
-    def associate(self, node, event_id, save_unavailable=False):
+    def torch_python(self, node, dispatch):
+        point = dispatch['source_point']
+        source = Node(point[4], point[1], point[2], point[3], point[3], point[5],
+                      'flow_source_point', {'flow_category': 'async_npu', 'flow_id': dispatch['flow_id'], 'phase': 's'})
+        proof = self.python(source)
+        source_rule = 'same-track Python parents of original torch_to_npu flow point'
+        if not proof:
+            source, source_rule = self.point(point)
+            proof = self.explicit(source) if source else None
+        if not proof:
+            return None
+        edge = {'category': 'async_npu', 'flow_id': dispatch['flow_id'],
+                'source_point': point, 'target_point': dispatch['target_point'],
+                'source_node': self.witness(source), 'target_node': self.witness(node),
+                'contained_target_node': self.witness(node), 'source_mapping': source_rule,
+                'target_mapping': 'unique original torch_to_npu endpoint on exact device start'}
+        return dict(proof, flow_path=[edge],
+                    association_type='flow_source_point' if source.cat == 'flow_source_point' else 'causal_flow')
+
+    def associate(self, node, event_id, save_unavailable=False, dispatch=None):
         proof = self.trace(node)
+        if not proof and dispatch:
+            proof = self.torch_python(node, dispatch)
         if proof is None:
             partial = self.partial.get(node.ordinal, [])
             reason = '原数据缺少可唯一关联到Python的完整因果flow链，未按相邻时间补栈。'
@@ -517,6 +528,44 @@ class Associations:
 
 def _steps(raw_steps, origin):
     return [(str(s['step']), _tick(s['absolute_start_us'], origin), _tick(s['absolute_start_us'], origin) + _tick(s['duration_us'], Decimal(0))) for s in raw_steps]
+
+
+def _torch_dispatch(flows, selected_nodes, indices, processes):
+    """Resolve exact torch_to_npu destinations and recorded enclosing CPU scopes."""
+    endpoints = defaultdict(list)
+    for node in selected_nodes.values():
+        endpoints[node.pid, node.tid, node.begin].append(node.ordinal)
+    candidates = defaultdict(list)
+    for (category, flow_id), points in flows.items():
+        if category != 'async_npu' or len(points) != 2:
+            continue
+        source, target = sorted(points, key=lambda p: p[0], reverse=True)
+        if (source[0] != 's' or target[0] != 'f'
+                or source[5] != 'torch_to_npu' or target[5] != 'torch_to_npu'
+                or processes.get(target[1]) not in ('Ascend Hardware', 'Communication')):
+            continue
+        ordinals = endpoints.get(tuple(target[1:4]), [])
+        if len(ordinals) == 1 and (source[1], source[2]) in indices:
+            candidates[ordinals[0]].append((flow_id, source, target))
+    result = {}
+    for ordinal, matches in candidates.items():
+        if len(matches) != 1:
+            continue
+        flow_id, source, target = matches[0]
+        tick = source[3]
+        parents = [n for n in indices[source[1], source[2]].contains(tick, tick)
+                   if n.cat == 'cpu_op' and n.begin <= tick < n.end]
+        parents.sort(key=lambda n: (n.begin, -n.end, n.ordinal))
+        nested = []
+        for parent in parents:
+            if not nested or (nested[-1].end >= parent.end and
+                              (nested[-1].begin, nested[-1].end) != (parent.begin, parent.end)):
+                nested.append(parent)
+        result[ordinal] = {'source_us': _us(tick), 'flow_id': flow_id, 'source_ordinal': source[4],
+                           'target_ordinal': target[4], 'scopes': [n.name for n in nested],
+                           'scope_ordinals': [n.ordinal for n in nested],
+                           'source_point': source, 'target_point': target}
+    return result
 
 
 def _step(begin, steps):
@@ -556,6 +605,8 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
             selected = [n for n in values if n.ordinal in target_ordinals]
             if selected: indices[track] = TrackIndex(selected)
     incoming, flow_stats = _flow_index(flows)
+    torch_dispatch = _torch_dispatch(flows, selected_nodes, indices, processes)
+    launches = {}
     # mindtorch is enabled only when its alias has been confirmed for this
     # dataset by the source audit; see ADAPTER_ALIASES below.
     aliases = list(ADAPTER_ALIASES)
@@ -568,7 +619,7 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
             association = {'status': 'not_applicable',
                            'reason': 'Overlap Analysis 原始汇总区间，无单算子调用栈。'}
         else:
-            association = associator.associate(node, identity)
+            association = associator.associate(node, identity, dispatch=torch_dispatch.get(node.ordinal))
         event = {'event_id': identity, 'kind': kind, 'rank': rank, 'stage': stage, 'pp_stage': stage,
                  'step': _step(node.begin, steps), 'pid': node.pid, 'tid': node.tid, 'name': node.name,
                  'absolute_start_us': format(origin + Decimal(node.begin) / SCALE, 'f'),
@@ -579,6 +630,12 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
             if key in association: event[key] = association[key]
         if association.get('reason'): event['stack_reason'] = association['reason']
         if kind not in OVERLAP_KINDS: event['association_id'] = identity
+        if kind == 'compute' and node.ordinal in torch_dispatch:
+            launch = torch_dispatch[node.ordinal]
+            launches[identity] = launch
+            if not event.get('stack_id') and launch['scopes']:
+                event.update(association_type='partial_flow', partial_chain=launch['scopes'],
+                             known_flow_hops=1, stack_reason='已定位 torch_to_npu 下发端，原始记录缺少 Python 帧。')
         if node.args: event['args'] = node.args
         if kind == 'copy':
             event['memory_operation'] = 'Memset' if re.search(r'memset', node.name + str(node.args or {}), re.I) else 'Memcpy'
@@ -586,7 +643,14 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
     communication_stacks = {}
     for ordinal in comm_targets:
         identity = f'{rank}:{ordinal}'; node = selected_nodes.get(ordinal)
-        communication_stacks[identity] = associator.associate(node, identity, save_unavailable=True) if node else {'status': 'unavailable', 'reason': 'Original communication ordinal was not found in trace'}
+        communication_stacks[identity] = associator.associate(node, identity, save_unavailable=True, dispatch=torch_dispatch.get(ordinal)) if node else {'status': 'unavailable', 'reason': 'Original communication ordinal was not found in trace'}
+        if ordinal in torch_dispatch:
+            launch = torch_dispatch[ordinal]
+            launches[identity] = launch
+            item = communication_stacks[identity]
+            if not item.get('stack_id') and launch['scopes']:
+                item.update(association_type='partial_flow', partial_chain=launch['scopes'],
+                            reason='已定位 torch_to_npu 下发端，原始记录缺少 Python 帧。')
     micro_stacks = {}
     py_by_ordinal = {n.ordinal: n for values in cpu_tracks.values() for n in values if n.cat == 'python_function'}
     for region in pp_report.get('compute_regions', []):
@@ -608,7 +672,7 @@ def _rank_report(rank_data, trace, origin, stage, pp_report, scan_cache=None):
             step = _step(node.begin, steps)
             overlap[step][node.name] += Decimal(node.end - node.begin) / SCALE
             overlap_counts[step][node.name] += 1
-    return {'events': events, 'stacks': associator.stacks, 'communication_stacks': communication_stacks,
+    return {'events': events, 'stacks': associator.stacks, 'communication_stacks': communication_stacks, 'launches': launches,
             'micro_stacks': micro_stacks, 'associations': associator.evidence, 'witnesses': associator.witnesses,
             'unavailable_associations': associator.unavailable_evidence,
             'rank_info': {'rank': rank, 'stage': stage, 'compute_pid': main[0] if main else None,
@@ -684,9 +748,16 @@ def _diagnose_distcomm(data, trace, cache_dir, rank):
 
 
 def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict,
-                             output_dir: Path) -> dict:
-    """Return lightweight device rows and deduplicated stacks with raw evidence."""
+                             output_dir: Path, stack_reference: Path | None = None) -> dict:
+    """Return device rows, recorded stacks, and offline sequence annotations."""
+    from sequence_stacks import REFERENCE_NAME, REFERENCE_VERSION, read_reference, transfer_rank
     output_dir = Path(output_dir); cache_dir = output_dir / 'timeline_cache'; origin = _d(pp_report['time_origin_us'])
+    reference_path = output_dir / 'streams' / REFERENCE_NAME
+    if stack_reference and stack_reference.resolve() == reference_path.resolve():
+        raise ValueError('请从独立的参考采集输出目录提供 --stack-reference')
+    external = read_reference(stack_reference) if stack_reference else None
+    local_reference = {'schema_version': REFERENCE_VERSION, 'sequences': [], 'stacks': {}}
+    sequence_counts = Counter()
     stage_map = {int(e['rank']): e.get('pp_stage', e.get('stage')) for e in pp_report.get('events', [])}
     for g in pp_report.get('groups', []):
         if g.get('kind') == 'pp':
@@ -699,7 +770,7 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
         'events': [], 'stacks': {}, 'communication_stacks': {}, 'micro_stacks': {}, 'rank_info': {},
         'sources': [], 'notes': ['计算泳道只选真实Ascend Hardware主计算stream；Copy保留所有真实hardware stream上的内存操作。',
             '未掩盖通信和 Free 直接提取 Overlap Analysis 原始区间。',
-            'Python栈仅经原flow端点、相同track包含层级或原始显式callstack建立；缺乏证据时显示unavailable。',
+            'Python调用栈区分原始记录关联与首个micro算子序列匹配；下发链单独展示。',
             'association_type=flow_source_point表示原始flow下发时刻的Python栈；来源是零长度因果点，不伪装为完整调用区间。',
             '详细关联及原节点证据另存associations.jsonl.gz；HTML不携带全部CPU事件。'], 'warnings': []}
     evidence_path = output_dir / 'streams/associations.jsonl.gz'; evidence_path.parent.mkdir(parents=True, exist_ok=True)
@@ -730,6 +801,10 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
                 if _signature(paths) != signature: raise ValueError(f'Rank {rank} changed during extraction')
                 _write_gzip(cache_path, {'version': VERSION, 'fingerprint': signature, 'time_origin_us': str(origin), 'adapter_aliases': list(ADAPTER_ALIASES), 'input_key': input_key, 'data': data})
             tlv_diagnosis = _diagnose_distcomm(data, trace, cache_dir, rank)
+            sequences, stacks, matched = transfer_rank(rank, stage_map.get(rank), row, pp_report, data, external)
+            local_reference['sequences'].extend(sequences)
+            local_reference['stacks'].update(stacks)
+            sequence_counts.update(matched)
             result['events'].extend(data['events']); result['stacks'].update(data['stacks'])
             result['communication_stacks'].update(data['communication_stacks']); result['micro_stacks'].update(data['micro_stacks'])
             result['rank_info'][str(rank)] = data['rank_info']
@@ -738,17 +813,20 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
                                       'framework_tlv': tlv_diagnosis.get('file'), 'tlv_fingerprint': tlv_diagnosis.get('fingerprint')})
             evidence_stream.write(json.dumps({'rank': rank, 'associations': data['associations'], 'witnesses': data['witnesses'],
                 'unavailable_associations': data.get('unavailable_associations', {}),
-                'process_metadata': data['process_metadata']}, ensure_ascii=False, separators=(',', ':')) + '\n')
+                'torch_dispatch': data.get('launches', {}),
+                'process_metadata': data['process_metadata']}, ensure_ascii=False, separators=(',', ':'), default=str) + '\n')
     result['events'].sort(key=lambda e: (e['rank'], _d(e['start_us']), e['event_id']))
     result['stats'] = {'event_count': len(result['events']), 'kinds': dict(Counter(e['kind'] for e in result['events'])),
         'stack_count': len(result['stacks']), 'event_stack_status': dict(Counter(e['stack_status'] for e in result['events'])),
         'communication_stack_status': dict(Counter(e['status'] for e in result['communication_stacks'].values())),
         'communication_association_types': dict(Counter(e.get('association_type', 'unavailable') for e in result['communication_stacks'].values())),
         'micro_stack_status': dict(Counter(e['status'] for e in result['micro_stacks'].values())),
+        'sequence_matched': dict(sequence_counts), 'stack_reference_scopes': len(local_reference['sequences']),
         'cache_hits': cache_hits, 'elapsed_seconds': round(time.monotonic() - started, 3)}
     result['association_file'] = 'associations.jsonl.gz'
     _write_json(output_dir / 'streams/report.json', result)
     _write_json(output_dir / 'streams/stack_table.json', result['stacks'])
+    _write_json(reference_path, local_reference)
     with (output_dir / 'streams/events.csv').open('w', encoding='utf-8-sig', newline='') as stream:
         fields = ['event_id', 'kind', 'rank', 'stage', 'step', 'pid', 'tid', 'name', 'start_us', 'duration_us', 'end_us', 'stack_status', 'stack_id']
         writer = csv.DictWriter(stream, fields, extrasaction='ignore'); writer.writeheader(); writer.writerows(result['events'])

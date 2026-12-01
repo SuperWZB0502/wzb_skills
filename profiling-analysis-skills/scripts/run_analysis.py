@@ -69,6 +69,8 @@ def summarize(out,report):
     flat=report['input'].get('flat_export')
     for feature in report['features']:
         lines.append(f'| {feature["title"]} | {feature["status"]} | {feature.get("mode","未知")} | {feature["wall_seconds"]:.3f} |')
+    if report.get('warnings'):
+        lines.extend(['', '## 执行告警', '', *(f'- WARNING {warning}' for warning in report['warnings'])])
     for feature in report['features']:
         lines+=['',f'## {feature["title"]}',f'执行摘要：{feature["summary"]}',f'详细状态：{feature["workflow"]}']
         for missing in feature.get('limitations',[]):lines.append('- '+missing)
@@ -86,11 +88,14 @@ def main(argv=None):
     parser.add_argument('--log-dir',type=Path);parser.add_argument('--step');parser.add_argument('--workers',type=int,help='手动指定逐卡并发；默认按CPU、内存、实采卡数自动选择，最多8')
     parser.add_argument('--domain-roles',type=Path);parser.add_argument('--grad-ar-mode',choices=['gradient','pp_allreduce'],default='gradient')
     parser.add_argument('--communication-only',action='store_true',help='功能2仅解析通信，跳过设备流、Python栈及opt/r')
+    parser.add_argument('--stack-reference',type=Path,help='同模型、配置及 Rank 的参考采集生成的 streams/stack_reference.json')
     mode=parser.add_mutually_exclusive_group();mode.add_argument('--render-only',action='store_true');mode.add_argument('--validate-only',action='store_true')
     parser.add_argument('--browser-check',action='store_true');parser.add_argument('--refresh',action='store_true');parser.add_argument('--reindex',action='store_true')
     args=parser.parse_args(argv)
     if args.workers is not None and args.workers<1:parser.error('workers必须大于0')
     if not args.profiling and not (args.render_only or args.validate_only):parser.error('首次分析需要--profiling')
+    if args.stack_reference and (args.features not in ('all','parallel') or args.communication_only or args.render_only or args.validate_only):
+        parser.error('--stack-reference 需要正常运行完整训练并行时间轴')
     if args.validate_only and args.browser_check:parser.error('validate-only只核对数据；页面检查请使用正常运行或render-only配合browser-check')
     if (args.render_only or args.validate_only) and (args.refresh or args.reindex):parser.error('仅渲染/校验模式不应刷新解析数据')
     try:import ijson  # noqa: F401
@@ -188,7 +193,10 @@ def main(argv=None):
                 if 'overview' in selected:ingest.append('--overview')
                 code,elapsed=run_child(ingest,out/'ingest.log')
                 report['preprocessing']={'returncode':code,'wall_seconds':elapsed,'summary':str(out/'ingest.json')}
-                if code:raise RuntimeError('原始输入索引失败，详见ingest.log')
+                if code:
+                    warning='共享索引未完成，各功能将继续读取可用数据。详见 ingest.log。'
+                    report.setdefault('warnings',[]).append(warning)
+                    print(f'WARNING {warning}',file=sys.stderr,flush=True)
             for key in selected:
                 title,entry=FEATURES[key];feature_out=out/key
                 feature_html=feature_out/'report.html'
@@ -209,6 +217,7 @@ def main(argv=None):
                     if key=='overview':command+=['--grad-ar-mode',args.grad_ar_mode]
                     else:
                         if args.communication_only:command+=['--communication-only']
+                        if args.stack_reference:command+=['--stack-reference',str(args.stack_reference.resolve())]
                         if args.reindex:command+=['--reindex']
                     if args.browser_check:command+=['--browser-check']
                 print(json.dumps({'feature':key,'event':'start','output':str(feature_out)},ensure_ascii=False),flush=True)
@@ -217,13 +226,16 @@ def main(argv=None):
                     check=[sys.executable,'-c','import sys; sys.path.insert(0,sys.argv[1]); from browser_check import check_html; print(check_html(sys.argv[2],sys.argv[3]))',str(entry.parent),str(feature_html),str(feature_out)]
                     extra_code,extra_time=run_child(check,out/f'{key}_browser.log');code=extra_code;elapsed+=extra_time
                 workflow=read_json(feature_out/'workflow.json') if (feature_out/'workflow.json').exists() else {}
+                if code==0 and not args.validate_only and not feature_html.is_file():
+                    code=2
                 item={'key':key,'title':title,'status':workflow.get('status','partial') if code==0 else 'error','returncode':code,
                     'mode':workflow.get('mode'),'wall_seconds':round(elapsed,3),'workflow':str(feature_out/'workflow.json'),'summary':str(feature_out/'summary.md'),
                     'statistics':workflow.get('statistics',{}) if code==0 else {},'limitations':[v.get('reason','')[:500] for v in workflow.get('capabilities',{}).values() if v.get('status') in ('partial','unsupported','error')],
                     'command':command}
                 if code==0 and not args.validate_only:
-                    if not feature_html.is_file():raise ValueError(f'{key}未生成预期功能页面：{feature_html}')
                     rendered_pages[key]=feature_html
+                elif code:
+                    print(f'WARNING {title} 未完成，详见 {key}.log。',file=sys.stderr,flush=True)
                 item['html']=str(feature_html)
                 report['features'].append(item);report['wall_seconds']=round(time.perf_counter()-started,3);write_json(out/'workflow.json',report)
             if rendered_pages:
@@ -243,7 +255,7 @@ def main(argv=None):
         except Exception as exc:
             report.update(status='error',error=str(exc),agent_required=True,wall_seconds=round(time.perf_counter()-started,3));summarize(out,report);print(str(exc),file=sys.stderr);return 2
         failed=any(item['returncode'] for item in report['features'])
-        report.update(status='error' if all(item['returncode'] for item in report['features']) else 'partial' if failed or any(item['status']=='partial' for item in report['features']) else 'complete',
+        report.update(status='error' if all(item['returncode'] for item in report['features']) else 'partial' if failed or report.get('warnings') or any(item['status']=='partial' for item in report['features']) else 'complete',
             agent_required=failed,wall_seconds=round(time.perf_counter()-started,3),html_exists=html.is_file(),rendered=bool(rendered_pages))
         summarize(out,report);print(json.dumps({'status':report['status'],'html':str(html),'workflow':str(out/'workflow.json'),'summary':str(out/'summary.md')},ensure_ascii=False))
         return 2 if failed else 0

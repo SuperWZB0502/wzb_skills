@@ -22,10 +22,12 @@ import time
 from pp_enrichment import Collector, enrich_report
 from pp_flow import enrich_micro_flows
 from parallel_domain_registry import DOMAINS as DOMAIN_ORDER
+sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
+from trace_records import iter_trace as iter_events
 
 FEATURE_DIR=Path(__file__).absolute().parents[1]
 ROOT=FEATURE_DIR.parent
-VERSION=5
+VERSION=6
 START='<!-- MSINSIGHT:pp-schedule:START -->'
 END='<!-- MSINSIGHT:pp-schedule:END -->'
 PLACEHOLDER='<!-- MSINSIGHT_FEATURES_END -->'
@@ -50,24 +52,6 @@ def dump_json(path,data):
     tmp.replace(path)
 
 
-def iter_events(path):
-    try:import ijson
-    except ImportError:
-        raise ValueError('缺少轻量流式解析依赖：python3 -m pip install -r '+str(FEATURE_DIR/'script/requirements.txt')) from None
-    with path.open('rb') as stream:
-        first=b''
-        while not first:
-            char=stream.read(1)
-            if not char:raise ValueError(f'{path} 是空trace')
-            if not char.isspace():first=char
-        if first not in (b'[',b'{'):raise ValueError(f'{path} 不是JSON trace')
-        stream.seek(0)
-        try:
-            yield from ijson.items(stream,'item' if first==b'[' else 'traceEvents.item')
-        except (ValueError,ijson.JSONError) as error:
-            raise ValueError(f'{path} trace解析失败或文件不完整：{error}') from error
-
-
 def sample_path(document):
     match=re.search(r'样例\s*profiling\s*[：:]\s*`?([^\n`]+)',document.read_text(encoding='utf-8'),re.I)
     if not match:raise ValueError(f'{document} 中没有样例profiling路径')
@@ -90,11 +74,19 @@ def discover(profiling,allow_partial=False):
         if len(infos)!=1:
             if allow_partial:continue
             raise ValueError(f'{folder} 需要唯一profiler_info*.json')
-        info=json.loads(infos[0].read_text(encoding='utf-8'))
-        rank=info.get('ms_profiler_info',{}).get('rank_id',info.get('rank_id'))
+        try:
+            info=json.loads(infos[0].read_text(encoding='utf-8'))
+            rank=info.get('ms_profiler_info',{}).get('rank_id',info.get('rank_id'))
+        except (OSError,ValueError,AttributeError) as error:
+            if not allow_partial:raise
+            print(f'WARNING 跳过无法识别卡号的目录 {folder.name}：{error}',file=sys.stderr)
+            continue
         name_rank=re.fullmatch(r'profiler_info_(\d+)\.json',infos[0].name)
         if rank is None and name_rank:rank=name_rank.group(1)
-        if not re.fullmatch(r'\d+',str(rank)):raise ValueError(f'{infos[0]} 缺少全局rank_id')
+        if not re.fullmatch(r'\d+',str(rank)):
+            if not allow_partial:raise ValueError(f'{infos[0]} 缺少全局rank_id')
+            print(f'WARNING 跳过缺少全局 rank_id 的目录 {folder.name}',file=sys.stderr)
+            continue
         rank=int(rank)
         if name_rank and int(name_rank.group(1))!=rank:raise ValueError(f'{infos[0]} 卡号与文件名不一致')
         if rank in ranks:raise ValueError(f'重复rank {rank}，请指定一次完整采集目录')
@@ -121,9 +113,9 @@ def read_rank(rank,source,cache_path,refresh=False,observer=None):
     metadata=json.loads(source['metadata'].read_text(encoding='utf-8'))
     processes={};threads={};candidates=[];steps=[];contexts=[];count=0;collector=Collector();trace_begin=None;trace_end=None
     from domain_trace import RELEVANT_CONTEXT
-    for ordinal,event in enumerate(iter_events(source['trace'])):
+    warnings=[]
+    for ordinal,event in enumerate(iter_events(source['trace'],warnings)):
         count+=1
-        if not isinstance(event,dict):raise ValueError(f'{source["trace"]} 包含非对象事件')
         if observer is not None:observer(event,ordinal)
         collector.feed(event,ordinal)
         ph=event.get('ph');name=str(event.get('name',''))
@@ -142,7 +134,7 @@ def read_rank(rank,source,cache_path,refresh=False,observer=None):
                 steps.append({'step':marker.group(1),'absolute_start_us':str(begin),'duration_us':str(duration)})
             if name.lower().startswith(('hcom_','hccl_')) or GROUP_LANE.fullmatch(threads.get((pid,tid),'')):
                 candidates.append({'ordinal':ordinal,'pid':pid,'tid':tid,'name':name,
-                                   'ts':event.get('ts'),'dur':event.get('dur'),'args':event.get('args') or {}})
+                                   'ts':event.get('ts'),'dur':event.get('dur',0),'args':event.get('args') or {}})
     records=[]
     for event in candidates:
         if processes.get(event['pid'],'').casefold() not in COMM_PROCESSES:continue
@@ -159,7 +151,7 @@ def read_rank(rank,source,cache_path,refresh=False,observer=None):
                if pp_order([int(r) for r in detail.get('global_ranks',[])],metadata,detail)[0] is not None}
     enrichment=collector.finish(steps,pp_groups)
     result={'enrichment':enrichment,'version':VERSION,'rank':rank,'fingerprint':signature,'metadata':metadata,
-            'steps':steps,'events':records,'contexts':contexts,'trace_bounds':{'start_us':str(trace_begin or 0),'end_us':str(trace_end or 1)},'trace_event_count':count}
+            'steps':steps,'events':records,'contexts':contexts,'trace_bounds':{'start_us':str(trace_begin or 0),'end_us':str(trace_end or 1)},'trace_event_count':count,'warnings':warnings}
     # Normalize Decimal args before using the same structure for cold and cached runs.
     result=json.loads(json.dumps(result,default=str,ensure_ascii=False))
     dump_json(cache_path,result)
@@ -183,16 +175,24 @@ def pp_order(members,metadata,details):
 
 
 def group_catalog(ranks):
-    groups={};warnings=[]
+    groups={};conflicts=set()
     for row in ranks:
         metadata=row['metadata']
         for identity,detail in metadata.get('parallel_group_info',{}).items():
             members=[int(r) for r in detail.get('global_ranks',[])]
             group=groups.setdefault(identity,{'group_id':identity,'members':members,'aliases':[],
                                               'kind':'other','order_evidence':'元数据成员顺序'})
-            if set(group['members'])!=set(members):raise ValueError(f'同一通信组 {identity} 的成员元数据不一致')
             alias=str(detail.get('group_name',identity))
             if alias not in group['aliases']:group['aliases'].append(alias)
+            if identity in conflicts:continue
+            if group['order_evidence']=='缺少通信组元数据':
+                group.update(members=members,order_evidence='元数据成员顺序')
+            elif set(group['members'])!=set(members):
+                warning=f'通信组 {identity} 的成员元数据冲突，成员和 Stage 保留未知'
+                print(f'WARNING {warning}',file=sys.stderr)
+                conflicts.add(identity)
+                group.update(members=[],kind='other',order_evidence=warning,membership_conflict=True)
+                continue
             ordered,evidence=pp_order(members,metadata,detail)
             if ordered is not None:group.update({'members':ordered,'kind':'pp','order_evidence':evidence})
         for event in row['events']:
@@ -314,6 +314,7 @@ def main(argv=None):
     parser.add_argument('--log-dir',type=Path)
     parser.add_argument('--allow-partial',action='store_true')
     parser.add_argument('--communication-only',action='store_true',help='统一图仅解析通信；跳过设备流、栈与阶段标记')
+    parser.add_argument('--stack-reference',type=Path,help='同运行配置的 Python 栈序列参考')
     parser.add_argument('--document',type=Path,default=ROOT/'MSINSIGHT_核心功能拆解.md')
     parser.add_argument('--output-dir',type=Path,default=FEATURE_DIR/'output')
     parser.add_argument('--html',type=Path,default=ROOT/'MSINSIGHT_功能演示.html')
@@ -333,11 +334,21 @@ def main(argv=None):
         if args.workers>1:
             from parallel_workers import prepare_rank_inputs
             prepare_rank_inputs(sources,args.output_dir,args.workers,args.refresh)
+        skipped=[]
         for rank,source in sorted(sources.items()):
             print(f'读取 rank {rank}：{source["trace"].name}',file=sys.stderr,flush=True)
-            row,hit=read_rank(rank,source,args.output_dir/'cache'/f'rank_{rank}.json',args.refresh)
+            try:
+                row,hit=read_rank(rank,source,args.output_dir/'cache'/f'rank_{rank}.json',args.refresh)
+            except (OSError, ValueError) as error:
+                if not args.allow_partial:raise
+                warning=f'跳过无法读取的 rank {rank}：{error}'
+                skipped.append(warning)
+                print(f'WARNING {warning}',file=sys.stderr)
+                continue
             ranks.append(row);hits+=int(hit)
             print(f'  {"缓存" if hit else "扫描完成"}，通信事件{len(row["events"])}',file=sys.stderr,flush=True)
+        if not ranks:raise ValueError('没有可解析的时间轴数据。')
+        sources={row['rank']:sources[row['rank']] for row in ranks}
         catalog=group_catalog(ranks)
         # Explicit exported pg_name/mappings can identify PP even without the
         # default rank-stride configuration. Never drop those events upstream.
@@ -347,6 +358,7 @@ def main(argv=None):
         supplied_roles=json.loads(args.domain_roles.read_text(encoding='utf-8')) if args.domain_roles else {}
         supplied_roles=supplied_roles.get('communication_group_roles',supplied_roles) if isinstance(supplied_roles,dict) else {}
         for group in catalog:
+            if group.get('membership_conflict'):continue
             semantic=semantic_groups.get(group['group_id'],{})
             role=supplied_roles.get(group['group_id']) or next((supplied_roles[x] for x in group['aliases'] if x in supplied_roles),None) or (SEMANTIC_ROLES.get(str(semantic.get('pg_name','')).casefold()) if not semantic.get('conflict') else None)
             if role=='PP':group.update(kind='pp',order_evidence='explicit group-domain mapping/exported pg_name; metadata member order')
@@ -355,6 +367,9 @@ def main(argv=None):
         if args.list_groups:
             print(json.dumps(catalog,ensure_ascii=False,indent=2));return 0
         report=build_report(ranks,catalog,args.group,args.all_groups,args.step)
+        report['warnings'].extend(skipped)
+        report['warnings'].extend(warning for rank in ranks for warning in rank.get('warnings',[]))
+        report['warnings'].extend(group['order_evidence'] for group in catalog if group.get('membership_conflict'))
         from timeline_training import micro_configuration
         report['micro_configuration']=micro_configuration(profiling,ranks,args.log_dir)
         report['model_log_dir']=str(args.log_dir or profiling.parent/'run_log')
@@ -391,7 +406,7 @@ def main(argv=None):
                 if args.workers>1:
                     from parallel_workers import prepare_stream_inputs
                     prepare_stream_inputs(ranks,report,args.output_dir,args.workers)
-                streams=collect_timeline_streams(profiling,ranks,report,args.output_dir)
+                streams=collect_timeline_streams(profiling,ranks,report,args.output_dir,args.stack_reference)
                 if missing_raw_index:
                     from hyperparallel_domains import mesh_evidence
                     if mesh_evidence(profiling,args.log_dir):

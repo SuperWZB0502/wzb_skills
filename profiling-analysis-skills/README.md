@@ -44,6 +44,57 @@
 
 ## 如何使用
 
+### Linux 服务器离线运行
+
+下载或克隆仓库后，用服务器的 Python 3.10+ 和 `ijson` 运行。依赖就绪后，解析无需联网或启动 Agent。在仓库根目录执行以下命令，并换成实际采集路径。
+
+```bash
+git clone https://github.com/SuperWZB0502/wzb_skills.git
+cd wzb_skills
+bash profiling-analysis-skills/run_linux.sh "/data/job/ASCEND_PROFILER_OUTPUT"
+```
+
+传入任务目录、单卡采集目录或 `ASCEND_PROFILER_OUTPUT` 时，默认生成全局总览、训练并行时间轴和算子详情。直接传入算子明细 CSV 或兼容的 Ascend Profiling DB 时，自动生成算子详情。
+
+#### 多 Rank 采集
+
+多卡采集时，传入同一次采集的外层目录。例如，以下两个 Rank 都在 `/data/job` 下。
+
+```text
+/data/job/
+├── rank0_ascend_pt/
+│   ├── profiler_info.json
+│   └── ASCEND_PROFILER_OUTPUT/
+└── rank1_ascend_pt/
+    ├── profiler_info.json
+    └── ASCEND_PROFILER_OUTPUT/
+```
+
+```bash
+bash profiling-analysis-skills/run_linux.sh "/data/job"
+```
+
+脚本会递归发现 `*_ascend_pt` 和 `*_ascend_ms` 采集目录，根据 `profiler_info*.json` 识别各卡的全局 Rank，并合并到一份报告。各卡必须来自同一次采集，全局 Rank 必须唯一。传入单卡的 `/data/job/rank0_ascend_pt/ASCEND_PROFILER_OUTPUT` 时，只解析 Rank 0。
+
+#### 常用参数
+
+```bash
+bash profiling-analysis-skills/run_linux.sh "/data/job" --output-dir "/data/reports/job" --workers 2
+bash profiling-analysis-skills/run_linux.sh "/data/kernel_details.csv"
+```
+
+终端会打印解析进度和结果路径。默认在采集目录之外的 `profiling-results/` 中为每份输入建子目录，同一输入路径再次运行可复用缓存。解析完成后，将输出中的 `report.html` 下载到本地浏览器打开。各功能的状态和缺项见 `summary.md`，失败时可以结合 `workflow.json` 和功能日志排查。
+
+部分记录无法识别或数据校验出现差异时，终端显示 `WARNING`，解析继续生成可用的报告。详细告警见 `summary.md`、功能日志和 `validation.json`。完整参数可通过 `bash profiling-analysis-skills/run_linux.sh --help` 查看。
+
+缺少 `ijson` 时，可提前下载适用于服务器 Python 和架构的 wheel，再离线安装。
+
+```bash
+python3 -m pip install --no-index --find-links /path/to/wheels -r profiling-analysis-skills/scripts/requirements.txt
+```
+
+### 从源码运行
+
 需要 Python 3.10+ 和 `ijson`，支持 Linux 和 Windows。将 `SKILL_DIR` 设置为本目录的实际路径。
 
 ```bash

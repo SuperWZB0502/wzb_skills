@@ -130,6 +130,8 @@ def main(argv=None):
             statistics['compute_groups'] += len(card['statistics']['compute'])
             statistics['communication_groups'] += len(card['statistics']['communication'])
         status = 'partial' if report['issues'] else 'complete'
+        for issue in report['issues']:
+            print(f'WARNING {issue}', file=sys.stderr)
         workflow = {'schema_version': 1, 'feature': 'operator', 'status': status, 'mode': execution,
                     'statistics': statistics,
                     'capabilities': {'operator': {'status': status, 'reason': '；'.join(report['issues'])}},

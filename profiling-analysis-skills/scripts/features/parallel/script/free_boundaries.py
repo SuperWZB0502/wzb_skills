@@ -1,7 +1,7 @@
 """Explain every rank/Step Free difference using the original per-rank Step boundaries."""
 import argparse,csv
 from collections import defaultdict
-from decimal import Decimal as D
+from decimal import Decimal as D, InvalidOperation
 from pathlib import Path
 import ijson
 from workflow_support import load_json,write_json
@@ -16,7 +16,14 @@ def analyze(output_dir):
         path=Path(src['trace']).parent/'step_trace_time.csv'
         if path.exists():
             with path.open(encoding='utf-8-sig') as handle:
-                for row in csv.DictReader(handle):expected[(int(src['rank']),row['Step'])]=D(row['Free'])
+                for row in csv.DictReader(handle):
+                    step=(row.get('Step') or '').strip()
+                    try:
+                        value=D(row.get('Free') or '')
+                    except InvalidOperation:
+                        continue
+                    if step and value.is_finite() and value>=0:
+                        expected.setdefault((int(src['rank']),step),value)
     stream_path=out/'streams/report.json'
     if not stream_path.exists():
         result={'status':'not_requested','checks':[],'reason':'本次没有设备流报告。'};write_json(out/'free_boundaries.json',result);return result

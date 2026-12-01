@@ -14,6 +14,11 @@
       "sha256": "8b6df811e975a1a79577467d08e89d1879394aa08b7fe408bc5406e5bdbedd98"
     },
     {
+      "packaged": "scripts/features/parallel/script/sequence_stacks.py",
+      "source": "skill-local",
+      "sha256": "787b8fc689d432947e392bce59325c092ea1f6d785b7c74464762ec06a5284ea"
+    },
+    {
       "packaged": "scripts/features/parallel/script/sync_mindstudio_timeline.py",
       "source": "skill-local",
       "sha256": "03bbbdf26fa1f3fa2d3a8451dc498225714e448a3902e9c938327e36d64ad0d5"
@@ -46,7 +51,7 @@
     {
       "packaged": "scripts/features/operator/script/operator_data.py",
       "source": "skill-local",
-      "sha256": "e386aba816eb7896901f2bc353eade323a84baf8317a8e4515da6d9a3f7d994c"
+      "sha256": "7bfa682601d37ab1a6d244f8b37080dd6875cdd71f4f1d52dba17e22906dca3f"
     },
     {
       "packaged": "scripts/features/operator/script/operator_details.html",
@@ -61,7 +66,7 @@
     {
       "packaged": "scripts/features/operator/script/run_operator.py",
       "source": "skill-local",
-      "sha256": "a6f20ae2a4cf77a656ecb635c2d84e179757d69f57f758aea4e388ca376305b0"
+      "sha256": "021786b8647d46695f533f3c70eb4eec3bc5f8770f77ce558880103d1abaaed3"
     },
     {
       "packaged": "scripts/features/overview/script/browser_check.py",
@@ -71,7 +76,7 @@
     {
       "packaged": "scripts/features/overview/script/cluster_step_time.py",
       "source": "msinsight调研/功能01_每卡Step耗时统计/script/cluster_step_time.py",
-      "sha256": "d6a08a2aa489c51daf093cb74caf05e379ce40f59cc2887b70832f68473c0a1f"
+      "sha256": "4ef872757c33755b930c5304ea826d5957c5ea280f6f9a018d727226434a5ec9"
     },
     {
       "packaged": "scripts/features/overview/script/global_overview.html",
@@ -86,7 +91,7 @@
     {
       "packaged": "scripts/features/overview/script/overview_communication.py",
       "source": "msinsight调研/功能01_每卡Step耗时统计/script/overview_communication.py",
-      "sha256": "797dc540065eaf701a60255fe6cf86cb51b4d988b7f43d04510c7ae0ec5cdbfa"
+      "sha256": "f22a1976e19558fc2205901c9ad442cfdc97bc231cc5f9cb9e8c5a7f9b233962"
     },
     {
       "packaged": "scripts/features/overview/script/overview_config.py",
@@ -106,7 +111,7 @@
     {
       "packaged": "scripts/features/overview/script/run_overview.py",
       "source": "msinsight调研/功能01_每卡Step耗时统计/script/run_overview.py",
-      "sha256": "dd38afe64bd775be1f759414657a44c95b62298e7a116d48e679d0aaf9ea1a27"
+      "sha256": "fcab5861646d4af91a61cf156fe005b02f83f7079691a7d56a9cf28ee95649ad"
     },
     {
       "packaged": "scripts/features/overview/script/script_catalog.py",
@@ -116,12 +121,12 @@
     {
       "packaged": "scripts/features/overview/script/validate_overview.py",
       "source": "msinsight调研/功能01_每卡Step耗时统计/script/validate_overview.py",
-      "sha256": "ee66dc3c1e9a86ea8566934074af6098abf77236b97afa8cd5b803533775dbcc"
+      "sha256": "7477b02c4da1a79a82beaeee81cdccd54ae47421b1595ee927509ce327f99765"
     },
     {
       "packaged": "scripts/features/overview/script/workflow_support.py",
       "source": "msinsight调研/功能01_每卡Step耗时统计/script/workflow_support.py",
-      "sha256": "164aa5e33ad76dd8501e9a457bf4e1a3f49eacf384bbcba522edefa9b41a7238"
+      "sha256": "7534c87750f02aab670b53ee245f722da5a5413e2f350991ea647c84df3d2266"
     },
     {
       "packaged": "scripts/features/parallel/script/browser_check.py",
@@ -146,7 +151,7 @@
     {
       "packaged": "scripts/features/parallel/script/domain_trace.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/domain_trace.py",
-      "sha256": "f064f8e9026cdb24ca0cbf646ec92e41ab22b32eebdf89a614f8094efc3a6a9b"
+      "sha256": "7215604144c5d2c993ed2f2074b27aa2afa4835999e87876699afaff19ff9f17"
     },
     {
       "packaged": "scripts/features/parallel/script/fast_json.py",
@@ -156,7 +161,7 @@
     {
       "packaged": "scripts/features/parallel/script/free_boundaries.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/free_boundaries.py",
-      "sha256": "fe417bdefe07fbdb382f59a4454668e030ea3f20fbd470c32bc46ee0a2fc4411"
+      "sha256": "1d53b95bb28ab79153e2a99016cdc321863018b143f9705d44a7c265e1d95c42"
     },
     {
       "packaged": "scripts/features/parallel/script/global_communication.py",
@@ -196,7 +201,7 @@
     {
       "packaged": "scripts/features/parallel/script/parallel_domain_split.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/parallel_domain_split.py",
-      "sha256": "06c568241737dcc386b61e89f0ae5693d205613cdd9bafe99f55d15eb26cb80e"
+      "sha256": "942b0200779348ac2fd24bf58c33f4a8e844a4c3cf35b6eaabc2c81d735fe7e0"
     },
     {
       "packaged": "scripts/features/parallel/script/parallel_domains.py",
@@ -206,12 +211,12 @@
     {
       "packaged": "scripts/features/parallel/script/parallel_timeline.html",
       "source": "msinsight调研/功能02_5D并行通信图/script/parallel_timeline.html",
-      "sha256": "42cfa0f37b894c1475450df8933d76ed7ac03652220f54efe6fa32ca552d6b76"
+      "sha256": "d7c8daeca89992469eb1a5ba3bcea4ab91ad578bbc2a27ca476fa9c4871badf1"
     },
     {
       "packaged": "scripts/features/parallel/script/parallel_workers.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/parallel_workers.py",
-      "sha256": "c5b9172dc5e5cc3b3815c03c4410eb62da1185dfa869c6e210a0cd6128f4f96f"
+      "sha256": "471747b078df38a1a40544de7eaa20bffac72e3221d17516bedfd63fbf3ec77a"
     },
     {
       "packaged": "scripts/features/parallel/script/phase_markers.py",
@@ -251,7 +256,7 @@
     {
       "packaged": "scripts/features/parallel/script/run_parallel.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/run_parallel.py",
-      "sha256": "ac3772c852edbf3146e44500a5ed1350d0530a94a5a5887db8d35a2b8d0124c1"
+      "sha256": "4fa2a2ced8fa8f596b95d1f1c55a2ae9d5c788dd7df67f9536c348f4f3d64220"
     },
     {
       "packaged": "scripts/features/parallel/script/script_catalog.py",
@@ -271,7 +276,7 @@
     {
       "packaged": "scripts/features/parallel/script/timeline_streams.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/timeline_streams.py",
-      "sha256": "54d27d99bd269f9e2e7b720394f1fcb90cf7e583998a8546a39ee4cd0b9c105f"
+      "sha256": "6de211ac015daa10cabe3aaecbcc534e23f8a3dbdedcc671cb5f7d956680e929"
     },
     {
       "packaged": "scripts/features/parallel/script/timeline_streams_tlv.py",
@@ -286,7 +291,7 @@
     {
       "packaged": "scripts/features/parallel/script/unified_timeline.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/unified_timeline.py",
-      "sha256": "86805640835ab7c339098add9fc35a1301dd0bc359946e37c1d75107800b92f4"
+      "sha256": "dcdf430bf46333a468f8455a7ae2295b7f482bf49400da674b159cca52319b14"
     },
     {
       "packaged": "scripts/features/parallel/script/validate_html_payload.py",
@@ -301,7 +306,7 @@
     {
       "packaged": "scripts/features/parallel/script/validate_parallel.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/validate_parallel.py",
-      "sha256": "90efa178a501dc50480acad66dcb44a288e4a451ba2019da60f8047e86c1782f"
+      "sha256": "100306050df71f45aa09c982d07f8a2375078e76ebcf33a5dee4e223d4f3a37a"
     },
     {
       "packaged": "scripts/features/parallel/script/verify_parallel_domains.py",
@@ -311,12 +316,12 @@
     {
       "packaged": "scripts/features/parallel/script/verify_timeline_streams.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/verify_timeline_streams.py",
-      "sha256": "4a29a4d7fca3eae18d3f5000569dcbc80f93c3d68b9215ace9bfde541d81c0ce"
+      "sha256": "ef590ee90480a455fb7f7f6fd3f8e32acfd7b7a08a973a4c54b1577ab47c152e"
     },
     {
       "packaged": "scripts/features/parallel/script/workflow_support.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/workflow_support.py",
-      "sha256": "f890c6cc3f565b1b6642a934df827d7fd9eda27fe915af357a92c166a2a128d1"
+      "sha256": "2b1b475d89c43443561836c73fbf0b41b30da95ee900e784d342d9d925d40c53"
     },
     {
       "packaged": "scripts/flat_export.py",
@@ -326,7 +331,7 @@
     {
       "packaged": "scripts/ingest_trace.py",
       "source": "skill-local",
-      "sha256": "0156d05ab635fd814f1ad721782e59682cd30608b07220f14e824a63ffd820cb"
+      "sha256": "d8127b402a630ddd6ca795977a92426fb6516c8c5401462b7d2ec253c514c4fc"
     },
     {
       "packaged": "scripts/query_evidence.py",
@@ -346,7 +351,7 @@
     {
       "packaged": "scripts/run_analysis.py",
       "source": "skill-local",
-      "sha256": "60478eb76841b2187cb7cb76e9a3312c2fd66e1c9328f6983b49d6ad0c682034"
+      "sha256": "5db7c0c9593f9d76a34c8cc4e45394b872336c747a03ed61a5b15c3b85898447"
     },
     {
       "packaged": "scripts/training_log.py",
@@ -356,12 +361,27 @@
     {
       "packaged": "scripts/verify_package.py",
       "source": "skill-local",
-      "sha256": "2ab8e95ad5e5d5a8a199d4203d44b57fe53f83027954808930fc3db4b43dcd8e"
+      "sha256": "317e77c826b099578a26caed6bdf721bef2c6b9f7890228c7060a1c288f1398b"
     },
     {
       "packaged": "scripts/worker_budget.py",
       "source": "skill-local",
       "sha256": "a4366a93ccdd9e92b4e7cf823be378dbac983aaca92b308aa6cbd2c8c30cb13c"
+    },
+    {
+      "packaged": "run_linux.sh",
+      "source": "skill-local",
+      "sha256": "94d75bd3752d0fae9715c193afb93de250ebab7873fb0b9b19df853d2c4046ce"
+    },
+    {
+      "packaged": "scripts/launch_offline.py",
+      "source": "skill-local",
+      "sha256": "9f89b2963f7f5fb9bcc4aa0567a817652d5e7f04a6c021ef5f0edc311f6a5fab"
+    },
+    {
+      "packaged": "scripts/trace_records.py",
+      "source": "skill-local",
+      "sha256": "48bbb36efccc582a851b3046d6ed03d02f8170dc306d17bfe1dd918c1da31ae1"
     }
   ]
 }

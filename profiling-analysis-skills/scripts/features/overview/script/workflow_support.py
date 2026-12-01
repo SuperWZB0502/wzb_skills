@@ -60,7 +60,12 @@ def normalize_input(value, logs=None):
     for folder in sorted(folders):
         infos=sorted(folder.glob('profiler_info*.json'))
         if len(infos)!=1:issues.append({'folder':str(folder),'reason':'profiler_info不唯一或缺失'});continue
-        info=load_json(infos[0]);rank=info.get('ms_profiler_info',{}).get('rank_id',info.get('rank_id'))
+        try:
+            info=load_json(infos[0])
+            rank=info.get('ms_profiler_info',{}).get('rank_id',info.get('rank_id'))
+        except (OSError,ValueError,AttributeError) as error:
+            issues.append({'folder':str(folder),'reason':f'无法读取 profiler_info：{error}'})
+            continue
         match=re.fullmatch(r'profiler_info_(\d+)\.json',infos[0].name)
         if rank is None and match:rank=match[1]
         if not str(rank).isdigit():issues.append({'folder':str(folder),'reason':'缺少可验证全局rank'});continue

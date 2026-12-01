@@ -20,7 +20,7 @@ def verify(check_hashes=False):
         elif check_hashes:
             content = path.read_bytes()
             matches = hashlib.sha256(content).hexdigest() == row['sha256']
-            if not matches and path.suffix in {'.py', '.js', '.html', '.txt'}:
+            if not matches and path.suffix in {'.py', '.js', '.html', '.txt', '.sh'}:
                 # Git may check out the canonical LF files as CRLF on Windows.
                 matches = hashlib.sha256(content.replace(b'\r\n', b'\n')).hexdigest() == row['sha256']
             if not matches:

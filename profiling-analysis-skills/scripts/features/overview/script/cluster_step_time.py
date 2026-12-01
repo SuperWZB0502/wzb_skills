@@ -88,40 +88,49 @@ def collect(profiling,selected_step=None,folders=None):
             raise ValueError(f'重复 rank {rank}：{rank_paths[rank]} 与 {folder}；请指定一次采集目录')
         rank_paths[rank]=str(folder)
         path=folder/'ASCEND_PROFILER_OUTPUT/step_trace_time.csv'
-        if not path.is_file():
-            raise ValueError(f'卡号 {rank} 缺少 {path}；不能将未采集数据填为 0')
-        reader=csv.DictReader(io.StringIO(path.read_text(encoding='utf-8-sig')))
+        try:
+            reader=csv.DictReader(io.StringIO(path.read_text(encoding='utf-8-sig')))
+        except (OSError, UnicodeError) as error:
+            warnings.append(f'卡号 {rank} 无法读取 {path.name}：{error}')
+            continue
         missing=set(['Step']+[name for name,_ in FIELDS])-set(reader.fieldnames or [])
         if missing:
-            raise ValueError(f'{path} 缺少列：{", ".join(sorted(missing))}')
-        seen=set()
-        for line,raw in enumerate(reader,2):
+            warnings.append(f'卡号 {rank} {path.name} 缺少列：{", ".join(sorted(missing))}')
+            continue
+        seen=set();skipped=0
+        for raw in reader:
             step=(raw.get('Step') or '').strip()
-            if not step:
-                raise ValueError(f'{path}:{line} 的 Step 为空')
-            if step in seen:
-                raise ValueError(f'{path}:{line} 重复 rank/Step：{rank}/{step}')
-            seen.add(step);row={'卡号':rank}
+            if not step or step in seen:
+                skipped+=1
+                continue
+            row={'卡号':rank}
             for name,label in FIELDS:
                 try:
                     value=Decimal(raw[name].strip())
                     if not value.is_finite() or value<0:
                         raise InvalidOperation
                 except (InvalidOperation,ValueError,AttributeError):
-                    raise ValueError(f'{path}:{line} 的 {name} 不是有效非负耗时：{raw.get(name)!r}') from None
+                    skipped+=1
+                    break
                 row[label]=format(value,'f')
+            if len(row)!=len(FIELDS)+1:
+                continue
+            seen.add(step)
             row['端到端时间']=format(sum((Decimal(row[k]) for k in ('计算','未掩盖通信','Free')),Decimal(0)),'f')
             if selected_step is not None and step!=selected_step:
                 continue
             if abs(Decimal(row['总通信'])-Decimal(row['未掩盖通信'])-Decimal(row['掩盖通信']))>Decimal('0.01'):
                 warnings.append(f'Step {step} 卡号 {rank}：总通信与未掩盖通信+掩盖通信不一致')
             steps.setdefault(step,[]).append(row)
+        if skipped:
+            warnings.append(f'卡号 {rank} {path.name} 跳过 {skipped} 条无效或重复记录')
         if not seen:
-            raise ValueError(f'{path} 没有数据行')
+            warnings.append(f'卡号 {rank} {path.name} 没有有效数据行')
+            continue
         sources.append({'rank':rank,'csv':str(path),'profiler_info':str(info),
                         'csv_bytes':path.stat().st_size,'csv_mtime_ns':path.stat().st_mtime_ns})
     if not steps:
-        raise ValueError(f'没有找到 Step {selected_step!r} 的数据')
+        raise ValueError(f'没有找到 Step {selected_step!r} 的数据。'+'；'.join(warnings[:5]))
     for step,rows in steps.items():
         absent=sorted(set(rank_paths)-{r['卡号'] for r in rows})
         if absent:

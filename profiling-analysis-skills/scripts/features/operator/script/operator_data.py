@@ -223,7 +223,7 @@ def collect(sources, step=None):
                     continue
                 by_source_device[source, device].append(row)
         except (OSError, sqlite3.Error, ValueError, csv.Error) as exc:
-            raise ValueError(f'{source.name} 解析失败：{exc}') from exc
+            issues.append(f'{source.name} 有无法解析的内容，已保留成功读取的记录：{exc}')
         if missing_duration:
             issues.append(f'{source.name} 有 {missing_duration} 条记录缺少有效时长')
         if not count:
@@ -249,7 +249,7 @@ def collect(sources, step=None):
     cards.sort(key=lambda card: (int(card['rank']) if card['rank'].isdigit() else float('inf'),
                                 card['rank'], card['source']))
     if not cards:
-        raise ValueError('输入中没有可统计的算子记录')
+        raise ValueError('输入中没有可统计的算子记录。'+'；'.join(issues[:5]))
     if step is not None and not any(card['rows'] for card in cards):
         issues.append(f'未找到 Step {step} 的算子记录')
     return cards, issues

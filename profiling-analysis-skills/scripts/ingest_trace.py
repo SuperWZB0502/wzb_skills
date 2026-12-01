@@ -22,6 +22,8 @@ def prepare_rank(task):
     try:
         if enabled:gc.disable()
         return _prepare_rank(task)
+    except (OSError,ValueError) as error:
+        return {'rank':task[0],'warning':f'rank {task[0]} 未建立共享索引：{error}'}
     finally:
         if enabled:gc.enable()
 
@@ -70,18 +72,26 @@ def main():
     sources=discover(args.profiling,True);start=time.perf_counter()
     tasks=[(rank,{key:str(value) for key,value in source.items()},str(args.output_dir.resolve()),args.overview) for rank,source in sorted(sources.items())]
     print(json.dumps({'event':'ingest_start','ranks':len(tasks),'workers':args.workers},ensure_ascii=False),flush=True)
-    rows=[]
+    rows=[];warnings=[]
+    def record(result):
+        if 'warning' in result:
+            warnings.append(result['warning'])
+            print(f'WARNING {result["warning"]}',file=sys.stderr,flush=True)
+        else:
+            rows.append(result)
+            print(json.dumps({'event':'rank_ingested',**result},ensure_ascii=False),flush=True)
     if args.workers>1:
         with ProcessPoolExecutor(max_workers=min(args.workers,max(1,len(tasks)))) as pool:
             for row in pool.map(prepare_rank,tasks):
-                rows.append(row);print(json.dumps({'event':'rank_ingested',**row},ensure_ascii=False),flush=True)
+                record(row)
     else:
         for task in tasks:
-            row=prepare_rank(task);rows.append(row);print(json.dumps({'event':'rank_ingested',**row},ensure_ascii=False),flush=True)
+            record(prepare_rank(task))
     report={'mode':'single_pass','workers':args.workers,'wall_seconds':round(time.perf_counter()-start,3),
-            'trace_bytes':sum(row['trace_bytes'] for row in rows),'trace_passes_per_rank':1,'ranks':rows}
+            'trace_bytes':sum(row['trace_bytes'] for row in rows),'trace_passes_per_rank':1,'ranks':rows,'warnings':warnings}
     dump_json(args.output_dir/'ingest.json',report)
     print(json.dumps({'event':'ingest_complete',**{k:v for k,v in report.items() if k!='ranks'}},ensure_ascii=False),flush=True)
+    return 2 if warnings else 0
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':raise SystemExit(main())
