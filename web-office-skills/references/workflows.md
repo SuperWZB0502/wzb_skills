@@ -6,16 +6,18 @@
 
 ## 首次安装
 
-先确认工作根与界面，之后才执行环境检查。机器需要 Node.js 22+（含 `node:sqlite`）以及至少一个已安装的 Codex/Claude Code CLI；每个模型服务需要其对应 CLI。包不携带这些外部二进制或账户登录。
+先确定工作根与界面。原生 Windows、macOS 和 Linux 使用相同的 Node.js 安装命令。需要 Node.js 22+（含 `node:sqlite` 和 npm 或 Corepack），以及至少一个已安装的 Codex 或 Claude Code CLI。Windows 上的 Claude Code 还需要 Git for Windows。
 
-```bash
-node "$SKILL_DIR/scripts/doctor.mjs" --target "$WORKSPACE" --port "$OFFICE_PORT"
-node "$SKILL_DIR/scripts/install.mjs" --target "$WORKSPACE" --mode "$OFFICE_MODE" --port "$OFFICE_PORT"
+```text
+node "SKILL_DIR/scripts/doctor.mjs" --target "WORKSPACE" --port OFFICE_PORT
+node "SKILL_DIR/scripts/install.mjs" --target "WORKSPACE" --mode OFFICE_MODE --port OFFICE_PORT
 ```
 
 安装器核对随包源码清单/哈希、在根内安装依赖并构建两个入口，非秘密偏好写入 `workspace.json`。遇到受管路径已存在时不覆盖、不删除整个工作根；已有实例走下面的生命周期流程。端口被无关服务占用时选择空闲端口。
 
 CLI 路径来自本机配置和 PATH；Claude 也可用 `CLAUDE_CLI` 或本机 `workspace.json` 的 `cliPaths["claude-code"]`。这些路径不是模型凭据，不随分享包复制，不读取他人 auth/settings。
+
+Windows 新实例默认使用 `account` 执行模式。普通 Agent 任务继承服务进程的 Windows 用户身份与权限。安装器把检测到的 CLI 路径写入本机的 `workspace.json`。随后按下节启动，通过 `status` 检查 `executionMode`。
 
 ## 启动、配对与日常维护
 
@@ -23,7 +25,7 @@ CLI 路径来自本机配置和 PATH；Claude 也可用 `CLAUDE_CLI` 或本机 `
 
 | 目的                       | 命令                                                                                       |
 | -------------------------- | ------------------------------------------------------------------------------------------ |
-| 服务器重启后恢复工作台     | `bash "$WORKSPACE/restart-office.sh"`                                                       |
+| 服务器重启后恢复工作台     | `node "$WORKSPACE/scripts/office.mjs" start --root "$WORKSPACE"`                             |
 | 启动                       | `node "$WORKSPACE/scripts/office.mjs" start --root "$WORKSPACE"`                           |
 | 查看运行状态               | `node "$WORKSPACE/scripts/office.mjs" status --root "$WORKSPACE"`                          |
 | 生成网页配对码             | `node "$WORKSPACE/scripts/office.mjs" pair --root "$WORKSPACE"`                            |

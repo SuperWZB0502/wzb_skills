@@ -54,7 +54,7 @@ export async function install({
   sourceManifest = path.join(assets, "source-manifest.json"),
 }) {
   if (!workspaceRoot || !["chat", "office"].includes(mode))
-    throw Error("Explicit workspaceRoot and mode (chat|office) are required");
+    throw Error("workspace_root_and_valid_mode_required");
   const check = await doctor({ workspaceRoot, port });
   if (!check.ok) throw Error(check.failures.join("; "));
   const root = check.workspaceRoot;
@@ -85,10 +85,11 @@ export async function install({
   } catch {
     throw Error("install_already_in_progress");
   }
-  const stage = path.join(root, ".install-staging", `install-${randomUUID()}`),
+  const installId = randomUUID();
+  const stage = path.join(root, ".install-staging", process.platform === "win32" ? installId.slice(0, 8) : `install-${installId}`),
     activated = [];
   try {
-    await mkdir(stage, { recursive: true, mode: 0o700 });
+    await mkdir(stage, { mode: 0o700 });
     for (const [name, data] of files) {
       const dest = path.join(stage, name);
       await mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
@@ -158,6 +159,14 @@ export async function install({
       workspaceRoot: root,
       defaultView: mode,
       port,
+      executionMode: check.platform === "win32" ? "account" : "sandboxed",
+      ...(check.platform === "win32" ? {
+        cliPaths: {
+          ...(check.codexBinary ? { codex: check.codexBinary } : {}),
+          ...(check.claudeBinary ? { "claude-code": check.claudeBinary } : {}),
+        },
+        ...(check.gitBash ? { gitBash: check.gitBash } : {}),
+      } : {}),
       installed: true,
       officeVersion: manifest.officeVersion ?? null,
       sourceVersion: manifest.appVersion,
