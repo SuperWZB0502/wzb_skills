@@ -13,7 +13,7 @@ metadata:
 
 ## 首次安装与已有实例
 
-首次安装前确定**工作根目录**及默认界面 `office`（任务动画）或 `chat`（极简对话）。已有实例沿用其 `workspace.json` 中的工作根与界面偏好。
+支持原生 Windows、macOS 和 Linux，统一使用 Node.js 安装。首次安装确定**工作根目录**和默认界面 `office`（任务动画）或 `chat`（极简对话），然后按[首次安装流程](references/workflows.md#首次安装)执行。已有实例沿用其 `workspace.json`。
 
 工作根同时是部署根和所有任务根，状态、项目、缓存、下载、临时文件和产物均留在其中。首次按 workflows 执行 doctor、install、start、pair。遇到已有无关文件或受管路径冲突先检查，不能删除整个目录；端口冲突换空闲端口，不停止无关服务。
 
@@ -29,7 +29,7 @@ metadata:
 
 Key/OAuth 只在运行期内存，停止/重启需重新提供或授权；浏览器固定 30 天登录独立保留。官方账户模式不接受任意中转 URL，不能把打开网站当授权成功。服务、模型与手动 1M 说明见[模型凭据](references/credentials.md)。
 
-新安装默认 `sandboxed`。仅在真实终端工具遇到沙箱限制时解释原因，由该用户明确选择后才使用 `account`；它使用当前系统账号权限，不能对任意终端程序提供 OS 文件边界。其他实例的授权不能随包继承，不修改全局工具配置或自动建立公开隧道。
+原生 Windows 新安装默认使用 `account` 执行模式。普通 Codex 和 Claude Code 任务继承 Web Office 服务进程的 Windows 用户权限，与同一账号、同一提权级别的本地 PowerShell 一致。权限由 Windows 进程身份决定。只读会议保留工具限制，模型服务仍按用户选择在本机独立授权。Linux 和 macOS 新安装默认使用 `sandboxed`。
 
 ## 功能和操作边界
 

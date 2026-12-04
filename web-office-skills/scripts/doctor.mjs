@@ -2,9 +2,52 @@
 import path from "node:path";
 import net from "node:net";
 import { spawnSync } from "node:child_process";
-import { mkdir, realpath, open, rm } from "node:fs/promises";
+import { mkdir, realpath, open, rm, readdir, stat } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { managedPath, readManaged } from "./runtime-tools.mjs";
+
+async function windowsExecutables() {
+  const directories = (process.env.PATH ?? "").split(path.delimiter)
+    .map((directory) => directory.replace(/^"|"$/g, ""))
+    .filter(path.isAbsolute);
+  const codex = directories.map((directory) => path.join(directory, "codex.exe"));
+  const claude = directories.map((directory) => path.join(directory, "claude.exe"));
+  const gitBash = [process.env.CLAUDE_CODE_GIT_BASH_PATH];
+  const codexPlatform = { x64: "x86_64", arm64: "aarch64" }[process.arch];
+  for (const directory of directories) {
+    const npm = path.join(directory, "node_modules");
+    if (codexPlatform) {
+      const vendor = path.join("vendor", codexPlatform + "-pc-windows-msvc");
+      for (const pkg of [
+        path.join(npm, "@openai/codex"),
+        path.join(npm, "@openai/codex-win32-" + process.arch),
+        path.join(npm, "@openai/codex/node_modules/@openai/codex-win32-" + process.arch),
+      ]) {
+        codex.push(path.join(pkg, vendor, "codex/codex.exe"), path.join(pkg, vendor, "bin/codex.exe"));
+      }
+    }
+    claude.push(path.join(npm, "@anthropic-ai/claude-code/bin/claude.exe"));
+    if ((await stat(path.join(directory, "git.exe")).catch(() => null))?.isFile())
+      gitBash.push(path.resolve(directory, "../bin/bash.exe"));
+  }
+  if (process.env.LOCALAPPDATA) {
+    const desktop = path.join(process.env.LOCALAPPDATA, "OpenAI/Codex/bin");
+    const versions = await readdir(desktop, { withFileTypes: true }).catch(() => []);
+    const installed = await Promise.all(versions.filter((entry) => entry.isDirectory() && /^[a-f\d]{16}$/i.test(entry.name))
+      .map(async ({ name }) => {
+        const executable = path.join(desktop, name, "codex.exe");
+        const info = await stat(executable).catch(() => null);
+        return { executable, updated: info?.isFile() ? info.mtimeMs : 0 };
+      }));
+    codex.push(...installed.filter(({ updated }) => updated).sort((a, b) => b.updated - a.updated)
+      .map(({ executable }) => executable));
+    claude.push(path.join(process.env.LOCALAPPDATA, "Programs/claude-code/claude.exe"));
+  }
+  if (process.env.USERPROFILE) claude.push(path.join(process.env.USERPROFILE, ".local/bin/claude.exe"));
+  for (const directory of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs")])
+    if (directory) gitBash.push(path.join(directory, "Git/bin/bash.exe"));
+  return { codex, claude, gitBash };
+}
 export function parseOptions(argv, allowed) {
   const options = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -54,8 +97,7 @@ export async function doctor({ workspaceRoot, port = 18080 }) {
   }
   if (!["linux", "darwin", "win32"].includes(process.platform))
     failures.push("Unsupported operating system");
-  if (process.platform === "win32")
-    failures.push("Unix control sockets require Linux/macOS or WSL");
+  const windows = process.platform === "win32";
   const probe = path.join(root, `.doctor-${process.pid}`);
   try {
     const handle = await open(probe, "wx", 0o600);
@@ -71,6 +113,12 @@ export async function doctor({ workspaceRoot, port = 18080 }) {
     });
   const toolEnv = {
     PATH: process.env.PATH,
+    ...(windows ? {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      PATHEXT: process.env.PATHEXT,
+      USERPROFILE: path.join(inspection, "home"),
+    } : {}),
     LANG: process.env.LANG ?? "C.UTF-8",
     HOME: path.join(inspection, "home"),
     CODEX_HOME: path.join(inspection, "codex"),
@@ -83,49 +131,42 @@ export async function doctor({ workspaceRoot, port = 18080 }) {
   };
   let configuredClaude;
   let configuredCodex;
+  let configuredGitBash;
   try {
     const configuration = JSON.parse(await readManaged(root, "workspace.json"));
     if (typeof configuration.cliPaths?.["claude-code"] === "string")
       configuredClaude = configuration.cliPaths["claude-code"];
     if (typeof configuration.cliPaths?.codex === "string")
       configuredCodex = path.resolve(root, configuration.cliPaths.codex);
+    if (typeof configuration.gitBash === "string")
+      configuredGitBash = configuration.gitBash;
   } catch (error) {
     if (error.code !== "ENOENT" && error.message !== "managed_path_missing")
       throw Error("unsafe_or_invalid_workspace_configuration");
   }
-  // Same precedence as the runtime resolver: CODEX_CLI, workspace cliPaths.codex, then PATH.
-  let codexVersion = null;
-  let codexBinary = null;
-  for (const candidate of [process.env.CODEX_CLI, configuredCodex, "codex"].filter(Boolean)) {
-    const value = spawnSync(candidate, ["--version"], {
-      encoding: "utf8",
-      env: toolEnv,
-      timeout: 10000,
-    });
-    if (value.status === 0) {
-      codexVersion = value.stdout.trim();
-      codexBinary = candidate;
+  const native = windows ? await windowsExecutables() : { codex: ["codex"], claude: ["claude"], gitBash: [] };
+  let gitBash = null;
+  for (const candidate of [configuredGitBash, ...native.gitBash]) {
+    if (candidate && path.isAbsolute(candidate) && (await stat(candidate).catch(() => null))?.isFile()) {
+      gitBash = candidate;
+      toolEnv.CLAUDE_CODE_GIT_BASH_PATH = gitBash;
       break;
     }
   }
-  const claudeCandidates = [
-    process.env.CLAUDE_CLI,
-    configuredClaude,
-    "claude",
-  ].filter(Boolean);
-  let claudeVersion = null;
-  for (const binary of claudeCandidates) {
-    const value = spawnSync(binary, ["--version"], {
-      encoding: "utf8",
-      env: toolEnv,
-      timeout: 10000,
-    });
-    if (value.status === 0) {
-      claudeVersion = value.stdout.trim();
-      break;
+  function probeCli(candidates) {
+    for (const binary of new Set(candidates.filter(Boolean))) {
+      if (windows && (!path.isAbsolute(binary) || !/\.exe$/i.test(binary))) continue;
+      const result = spawnSync(binary, ["--version"], { encoding: "utf8", env: toolEnv, timeout: 10000, windowsHide: true });
+      const version = result.stdout?.trim();
+      if (result.status === 0 && version) return { binary, version };
     }
+    return null;
   }
-  if (!codexVersion && !claudeVersion)
+  const codex = probeCli([process.env.CODEX_CLI, configuredCodex, ...native.codex]);
+  const claude = probeCli([process.env.CLAUDE_CLI, configuredClaude, ...native.claude]);
+  if (windows && !codex && claude && !gitBash)
+    failures.push("Install Git for Windows to run Claude Code");
+  if (!codex && !claude)
     failures.push(
       "Install Codex CLI or Claude Code; the selected service requires its matching CLI (CLAUDE_CLI may select a private Claude binary)",
     );
@@ -142,9 +183,11 @@ export async function doctor({ workspaceRoot, port = 18080 }) {
     ok: failures.length === 0,
     workspaceRoot: root,
     nodeVersion: process.version,
-    codexVersion,
-    codexBinary,
-    claudeVersion,
+    codexVersion: codex?.version ?? null,
+    codexBinary: codex?.binary ?? null,
+    claudeVersion: claude?.version ?? null,
+    claudeBinary: claude?.binary ?? null,
+    gitBash,
     platform: process.platform,
     arch: process.arch,
     portAvailable,

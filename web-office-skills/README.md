@@ -89,7 +89,7 @@ Windows 实例支持从侧边目录浏览电脑文件，预览受支持的内容
 | 更新范围、重启与回滚                                 | [更新说明](references/updates.md)                  |
 | 常见问题                                             | [排障参考](references/troubleshooting.md)          |
 
-运行环境需要 Node.js 22+（含 `node:sqlite`）及相应模型 CLI，原生会话文件清理目前要求 Linux。服务默认仅监听回环地址，可通过 SSH 隧道或配置好的 Tailscale Serve 私网入口访问。新安装默认使用受限执行方式。
+支持原生 Windows、macOS 和 Linux，需要 Node.js 22+（含 `node:sqlite`）及相应模型 CLI。Windows 新实例的普通 Agent 任务继承服务进程的 Windows 用户权限。macOS 和 Linux 新实例默认使用沙箱。原生会话文件清理目前要求 Linux。服务默认监听回环地址，可通过 SSH 隧道或配置好的 Tailscale Serve 私网入口访问。参见[首次安装](references/workflows.md#首次安装)。
 
 这里介绍随包源码具备的功能。具体包内容以源码清单和哈希为准；静态检查、离线核验、短模型连通、浏览器验收和新环境安装是不同证据。不要把旧包安装结果、模型目录可见或短请求成功当作本轮完整功能、OAuth、视觉或 1M 容量已经验证。当前包的最终验收结果应以实际报告为准。
 

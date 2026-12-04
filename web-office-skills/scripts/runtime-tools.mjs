@@ -169,6 +169,14 @@ export async function privateEnvironment(root) {
     await atomicWrite(root, `cache/runtime-tools/${name}`, "");
   return {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    ...(process.platform === "win32" ? {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      PATHEXT: process.env.PATHEXT,
+      USERPROFILE: path.join(root, "cache/runtime-tools/home"),
+      APPDATA: path.join(root, "cache/runtime-tools/config"),
+      LOCALAPPDATA: path.join(root, "cache/runtime-tools/data"),
+    } : {}),
     LANG: "C.UTF-8",
     TZ: process.env.TZ ?? "UTC",
     CI: "1",
@@ -207,6 +215,7 @@ export async function runCommand(
       env,
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
+      windowsHide: true,
     });
     let output = "",
       settled = false;
@@ -272,6 +281,26 @@ export async function pnpmRunner(root, app, env) {
         prefix: [await realpath(candidate)],
         version: PNPM_VERSION,
       };
+  if (process.platform === "win32") {
+    // A regular Windows Node installation exposes npm and Corepack as .cmd shims.
+    // Invoke their JS entry points directly so arguments do not go through cmd.exe.
+    const directories = [path.dirname(process.execPath), ...(env.PATH ?? "").split(path.delimiter)];
+    for (const directory of directories.filter(path.isAbsolute)) {
+      const npm = path.join(directory, "node_modules/npm/bin/npm-cli.js");
+      if ((await lstat(npm).catch(() => null))?.isFile()) {
+        return {
+          command: process.execPath,
+          prefix: [npm, "exec", "--yes", `--package=pnpm@${PNPM_VERSION}`, "--", "pnpm"],
+          version: PNPM_VERSION,
+        };
+      }
+      const corepack = path.join(directory, "node_modules/corepack/dist/corepack.js");
+      if ((await lstat(corepack).catch(() => null))?.isFile()) {
+        return { command: process.execPath, prefix: [corepack, `pnpm@${PNPM_VERSION}`], version: PNPM_VERSION };
+      }
+    }
+    throw Error("windows_node_package_manager_unavailable");
+  }
   try {
     if (
       (
@@ -309,7 +338,7 @@ export async function pnpmRunner(root, app, env) {
 }
 export async function installDependencies(root, app, env = null) {
   env ??= await privateEnvironment(root);
-  const runner = await pnpmRunner(root, app, env);
+  let runner = await pnpmRunner(root, app, env);
   const version = await runCommand(
     runner.command,
     [...runner.prefix, "--version"],
@@ -317,12 +346,16 @@ export async function installDependencies(root, app, env = null) {
   );
   if (version.trim() !== PNPM_VERSION)
     throw Error("pinned_pnpm_version_mismatch");
+  if (process.platform === "win32") runner = await pnpmRunner(root, app, env);
   await runCommand(
     runner.command,
     [
       ...runner.prefix,
       "install",
       "--frozen-lockfile",
+      // Windows cannot spawn lifecycle scripts from very long working directories.
+      // Hoisting also keeps dependencies usable when the staged app is moved.
+      ...(process.platform === "win32" ? ["--config.node-linker=hoisted"] : []),
       "--store-dir",
       path.join(root, "cache/pnpm-store"),
     ],
