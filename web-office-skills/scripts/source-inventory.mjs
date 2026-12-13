@@ -19,6 +19,7 @@ export function isDistributableSourcePath(name) {
     return false;
   // 测试与上游开发/QA 脚本不参与复现运行环境，不进分发包。
   if (/(?:\.test|\.spec)\.[cm]?[jt]sx?$/.test(name)) return false;
+  if (/^app\/scripts\/office-blind(?:-plan\.mjs|\/(?:README\.md|blind_session\.py|_blind_worker\.py))$/.test(name)) return true;
   if (/^app\/scripts\//.test(name))
     return /^app\/scripts\/(?:lib\/archive\.mjs|office-backup\.mjs|office-migrate-layout\.mjs|office-repair-codex-paths\.mjs|package-office-release\.mjs|skills-index\.mjs|work-layout\.mjs)$/.test(
       name,
