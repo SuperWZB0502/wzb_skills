@@ -66,9 +66,21 @@ python3 "$SKILL_DIR/scripts/analysis_report.py" report.html --index reviewed.jso
 
 默认“优先查看”在筛选后按步、卡或对比组、算子模式等保留代表区间。优先有证据支持的候选，再按差值或区间时长排序；跨卡匹配保留该次比较的可见成员，导入标注不折叠。“全部候选与标注”可恢复逐处导航。按钮仍显示全报告原始候选框数。排序值不是可兑现的性能收益，折叠比例也不是准确率。
 
+### 本机复核
+
+本机 Agent 能读取可信的时间轴 HTML 时，可直接在当前对话提问。已有报告无需重新采集。框选后按 `C`，将选区和问题粘贴到对话，注明报告。Agent 将复制的原文作为 UTF-8 标准输入传给下列命令，也可将末尾的 `-` 换成选区文本文件路径。Windows 可将 `python3` 换成 `py -3`。
+
+```bash
+python3 -B "$SKILL_DIR/scripts/analysis_report.py" report.html --selection -
+```
+
+命令只读取报告和选区，按时间轴摘要、Step、Rank、泳道、时间范围核对事件。每段最多返回 24 个代表事件，`truncated` 为真时避免把样本当成区间全量。仅将获准分享的证据交给当前 Agent。报告在服务器时，可通过已有授权连接在数据所在机器执行同一查询。此方式不启动网页服务，不需要服务器安装 Codex，回答留在当前对话。
+
 ### 在线分析
 
-用户选择启用后，运行 `python3 -B "$SKILL_DIR/scripts/agent_setup.py"` 预检系统、Python 依赖和 CLI 参数，不访问网关。启动内置 Agent 时也会检查。缺少 CLI 时仅在**另行获得安装授权**后，使用已获准的本地独立 Linux 可执行文件和独立可信渠道提供的摘要：
+Windows 原生模式使用 `--agent-cli local`。客户端列表与模型能力由本机查询，服务不接收网页指定的可执行命令。工作目录由报告工作流提供，支持用户修改。仅在当前用户的可信目录和可信报告上使用。页面端只能选择检测到的模型与强度。切换 Agent 后开始新会话。下文 Unix 套接字和安装预检只适用于 Linux 模式。
+
+网页接入当前 Agent 可直接使用下文的方式二，无需安装 Codex。仅当选择服务器内置 Codex 时，运行 `python3 -B "$SKILL_DIR/scripts/agent_setup.py"` 预检系统、Python 依赖和 CLI 参数，不访问网关。启动内置 Agent 时也会检查。缺少 CLI 时仅在**另行获得安装授权**后，使用已获准的本地独立 Linux 可执行文件和独立可信渠道提供的摘要：
 
 ```bash
 python3 -B "$SKILL_DIR/scripts/agent_setup.py" --install-from "$APPROVED_BINARY" --sha256 "$APPROVED_SHA256" --confirm-install

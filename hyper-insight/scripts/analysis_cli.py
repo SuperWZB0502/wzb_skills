@@ -68,12 +68,13 @@ class AgentCLI:
         return [*command, '-']
 
     async def ask(self, packet, session, directory, progress):
+        work_dir = packet.get('work_dir')
         messages = packet['messages']
         data = dict(report=packet['report'], scopes=packet['scopes'], question=messages[-1],
                     history=[] if session else messages[:-1])
         evidence = self.evidence.get(packet['report']) if self.codex else None
         if evidence is None:
-            return await self.turn(data, session, directory, progress)
+            return await self.turn(data, session, directory, progress, work_dir=work_dir)
         from analysis_evidence import CONTRACT
         try:
             data['evidence'] = await asyncio.to_thread(evidence.initial, packet)
@@ -81,7 +82,7 @@ class AgentCLI:
             raise CliError('无法读取指定的 Skill 或选区，请核对授权和内容。') from None
         requested_skill = data['evidence'].get('skill_name')
         for attempt in range(7):
-            reply = await self.turn(data, session, directory, progress, CONTRACT)
+            reply = await self.turn(data, session, directory, progress, CONTRACT, work_dir)
             try:
                 request = json.loads(reply['text'])
             except json.JSONDecodeError:
@@ -99,15 +100,16 @@ class AgentCLI:
             session = reply['session']
             data = dict(report=packet['report'], evidence=result, remaining_queries=5-attempt)
 
-    async def turn(self, data, session, directory, progress, contract=''):
+    async def turn(self, data, session, directory, progress, contract='', work_dir=None):
         if self.codex:
             prompt = INSTRUCTIONS + '\n' + contract + '\n' + json.dumps(data, ensure_ascii=False)
         else:
             prompt = json.dumps(dict(data, instructions=INSTRUCTIONS, session=session), ensure_ascii=False)
-        with tempfile.TemporaryDirectory(dir=directory) as work:
+        with contextlib.nullcontext(work_dir) if work_dir else tempfile.TemporaryDirectory(dir=directory) as work:
             process = await asyncio.create_subprocess_exec(
                 *self.command(session), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL, cwd=work, env=self.env, start_new_session=True, limit=262144)
+                stderr=asyncio.subprocess.DEVNULL, cwd=work, env=self.env, start_new_session=os.name != 'nt',
+                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), limit=1048576)
             try:
                 assert process.stdin is not None
                 process.stdin.write((prompt + '\n').encode())
@@ -118,7 +120,10 @@ class AgentCLI:
             finally:
                 if process.returncode is None:
                     with contextlib.suppress(ProcessLookupError):
-                        os.killpg(process.pid, signal.SIGKILL)
+                        if os.name == 'nt':
+                            process.kill()
+                        else:
+                            os.killpg(process.pid, signal.SIGKILL)
                     await process.communicate()
 
     async def read_reply(self, process, session, progress):

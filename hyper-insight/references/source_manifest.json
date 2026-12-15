@@ -371,7 +371,7 @@
     {
       "packaged": "scripts/run_analysis.py",
       "source": "skill-local",
-      "sha256": "21bac5b78aa3a6bb17cc7fb55a43d048dbfc31b4f163296bd1c68ce6f6f3dce1"
+      "sha256": "43c463e41ce426344f068e11a3b351e7e0973935d82b551a899e68626487d044"
     },
     {
       "packaged": "scripts/training_log.py",
@@ -381,7 +381,7 @@
     {
       "packaged": "scripts/verify_package.py",
       "source": "skill-local",
-      "sha256": "8f14b8a4e35e8323c5d1846dd8e486efd7d9441ae6cdf056d8232f0459ce4f8c"
+      "sha256": "a8f682c66f8916ffff742063e99e025d6b4b8c061d7c6da23a3b003624dd2958"
     },
     {
       "packaged": "scripts/worker_budget.py",
@@ -396,7 +396,7 @@
     {
       "packaged": "scripts/launch_offline.py",
       "source": "skill-local",
-      "sha256": "9f89b2963f7f5fb9bcc4aa0567a817652d5e7f04a6c021ef5f0edc311f6a5fab"
+      "sha256": "4e29c4aa676dc3a9a541d33d8251d10b592cce9d6270f4d62c0868245952f4f2"
     },
     {
       "packaged": "scripts/trace_records.py",
@@ -406,12 +406,12 @@
     {
       "packaged": "scripts/analysis_report.py",
       "source": "skill-local",
-      "sha256": "ad2e0860bd5f33f044af0ee5d68499bda116469e3e9e551d179c6ec6e38e9210"
+      "sha256": "f1407cdd40bf0697f32f64393b3268cd9ed1fb41badc593b38d984affe518772"
     },
     {
       "packaged": "scripts/analysis_cli.py",
       "source": "skill-local",
-      "sha256": "42d28d1dbb93cca9654fe310bbc25e3c270a2f1ab779a2364b33068238b57d7e"
+      "sha256": "0d1c33eeb675fff176dbc3fd94e19ab873d1d9d642e9bef5f4575762379c793d"
     },
     {
       "packaged": "scripts/analysis_gateway.py",
@@ -426,12 +426,12 @@
     {
       "packaged": "scripts/analysis_queue.py",
       "source": "skill-local",
-      "sha256": "04fadfaabcf7441924974bf061f414908b5bf8e2c0e3170972b20e660cb56d3e"
+      "sha256": "cb4bf1a3c17a15ecf362a6e5e123676cfd7c85c15546a9ee5f7cd9f142a01363"
     },
     {
       "packaged": "scripts/serve_analysis.py",
       "source": "skill-local",
-      "sha256": "6f33cf82752aedee7e6586d031da787cc8b9b6e19b30355853a802be8b7f118f"
+      "sha256": "3fc8e09f4aec46218441aa3f4cd4b6b335acf32b1e043ddf520145ff4ea5b82c"
     },
     {
       "packaged": "scripts/features/parallel/script/timeline_assistant.js",
@@ -441,7 +441,7 @@
     {
       "packaged": "scripts/features/parallel/script/analysis_chat.js",
       "source": "skill-local",
-      "sha256": "0cf7fd4d39bb9a7b9ce0f0c398cfa18b926ec6f916564aff421d02cc1ec8578b"
+      "sha256": "ade505949046f56b22364743c7e1661228ddfc8020f6df345916a7e94aa0d90d"
     },
     {
       "packaged": "scripts/features/parallel/script/balance_rules.js",
@@ -452,6 +452,11 @@
       "packaged": "scripts/agent_setup.py",
       "source": "skill-local",
       "sha256": "35dbbc0785ac98b49dc37aaf9a6421896558ccc1652b1c25b54aa2fdbb606413"
+    },
+    {
+      "packaged": "scripts/local_agents.py",
+      "source": "skill-local",
+      "sha256": "a40c26356cfa4fa9fbdcc94a1e721c8c7762d23b2f54e5c318c4b999ae713535"
     }
   ],
   "skill_files": [
@@ -461,11 +466,11 @@
     },
     {
       "packaged": "README.md",
-      "sha256": "b4dd2ac46558517051cb102876ec5d4ec7eea9b4d9394ed253409f1a73e0b476"
+      "sha256": "66311c9c4083c49b39a2a0995187ee626decfb838fdd144948eaa16743151519"
     },
     {
       "packaged": "SKILL.md",
-      "sha256": "80a4b53b9fbf4df3bd73a4560c48f18c563411edeb19f7ed8fe74d7e584e241b"
+      "sha256": "9cfebc40aa466150d9e1979c6df8a28380b2c480a3268eaac29c3793fe2db7a0"
     },
     {
       "packaged": "agents/openai.yaml",
@@ -485,7 +490,7 @@
     },
     {
       "packaged": "references/assistant.md",
-      "sha256": "481e1414efcaa2f9bb2f172da29bc378f2043c6208d2f6c0a6b6cda782a2a292"
+      "sha256": "203e9d12589f805a299119126b07517e14f5de9590cb15817257e25b52b1c227"
     },
     {
       "packaged": "references/commands.md",
@@ -529,7 +534,7 @@
     },
     {
       "packaged": "scripts/requirements-web.txt",
-      "sha256": "e18d047d60c1a7440bf8a96e9c325f10d49fa5d40f3efd0cf6779b9766b56646"
+      "sha256": "b9fdd35b14a7481f4a5daad0fc64a125a6ba4abbf0fbc81ff5220c16bd52fc28"
     },
     {
       "packaged": "scripts/check_topology.py",
@@ -537,7 +542,7 @@
     },
     {
       "packaged": "scripts/check_agent.py",
-      "sha256": "ea0214ec0e58fe9c31e735f16d63c1b275900bc76145632a4cdbe680d6d978d7"
+      "sha256": "fe4eba80bcd93a0fe2d52e175fe175d7a78106833bf4cb866693845ccde3e5ee"
     }
   ]
 }

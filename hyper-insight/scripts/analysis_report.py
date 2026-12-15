@@ -33,6 +33,57 @@ def payload(html, name):
     return html[start:html.index('</script>', start)]
 
 
+def resolve_scopes(text, report, events):
+    lines = re.findall(r'^证据范围: (.+)$', text, re.MULTILINE)
+    if len(lines) > 16:
+        raise ValueError('区间过多')
+    scopes = []
+    for line in lines:
+        query = json.loads(line)
+        start, end, refs = query['start'], query['end'], query['refs']
+        lanes = query['lanes']
+        if (query['report'] != report or not -1e18 < start < end < 1e18 or not isinstance(lanes, list)
+                or not lanes or not all(isinstance(lane, list) and len(lane) == 2 and isinstance(lane[0], int)
+                                        and lane[1] in ('communication','compute','free','copy','uncovered_communication')
+                                        for lane in lanes) or not isinstance(refs, list) or not isinstance(query['count'], int)
+                or not 0 <= len(refs) <= min(query['count'], 24) or len(set(refs)) != len(refs)):
+            raise ValueError('区间不合法')
+        items = []
+        for ref in refs:
+            event = events[ref]
+            if (str(event['step']) != query['step'] or [int(event['rank']), event['kind']] not in lanes
+                    or float(event['start_us']) >= end or float(event['end_us']) <= start):
+                raise ValueError('事件不在所选区间')
+            items.append(event)
+        direction, domain, instance = (query.get(key, '') for key in ('direction', 'domain', 'instance'))
+        if (not re.fullmatch(r'(?:S[1-6]|M[123])?', direction) or domain not in ('','DP','TP','CP','EP','PP')
+                or not re.fullmatch(r'[\w.-]{0,96}', instance)):
+            raise ValueError('区间标签不合法')
+        scopes.append(dict(step=query['step'], start=start, end=end, lanes=lanes, count=query['count'],
+                           direction=direction, domain=domain, instance=instance,
+                           truncated=query['count'] > len(items), events=items))
+    safe_text(json.dumps(scopes, ensure_ascii=False, allow_nan=False))
+    return scopes
+
+
+def event_index(html, report=None):
+    if report is None:
+        report = decode_report(payload(html, 'pp-schedule-data'))
+    fields = ('event_id','rank','step','kind','name','start_us','end_us','op_type','domain','wait_us','input_shapes')
+    result = {str(event['event_id']): {key:event[key] for key in fields if key in event} for event in report['events']}
+    if len(result) != len(report['events']):
+        raise ValueError('重复事件引用')
+    return result
+
+
+def selection_evidence(html: str, text: str) -> list[dict]:
+    """Validate copied ranges against this timeline without starting a service."""
+    encoded = payload(html, 'pp-schedule-data')
+    if not re.search(r'^证据范围: .+', text, re.MULTILINE):
+        raise ValueError('请在时间轴框选后按 C，保留完整的证据范围行')
+    return resolve_scopes(text, digest(encoded), event_index(html))
+
+
 def embed(html, info):
     original = payload(html, 'pp-analysis-data')
     encoded = json.dumps(info, ensure_ascii=False, separators=(',', ':'), allow_nan=False).replace('<', '\\u003c')
@@ -115,9 +166,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('html', type=Path)
     parser.add_argument('--index', type=Path)
-    parser.add_argument('--output', type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--output', type=Path)
+    mode.add_argument('--selection', metavar='FILE', help='只读核对时间轴选区，输入 UTF-8 文件或用 - 从标准输入读取')
     args = parser.parse_args()
+    if args.selection is not None and args.index:
+        parser.error('--index 仅用于生成报告副本')
     try:
+        if args.selection is not None:
+            if args.selection == '-':
+                data = sys.stdin.buffer.read(65537)
+            else:
+                with Path(args.selection).open('rb') as stream:
+                    data = stream.read(65537)
+            if len(data) > 65536:
+                raise ValueError('选区文本超过 64 KiB，请分批查询')
+            scopes = selection_evidence(args.html.read_text(encoding='utf-8'), data.decode('utf-8-sig'))
+            print(json.dumps(scopes, allow_nan=False))
+            return
         review = json.loads(args.index.read_text(encoding='utf-8')) if args.index else None
         result = upgrade(args.html.read_text(encoding='utf-8'), review)
         with args.output.open('x', encoding='utf-8', newline='\n') as stream:

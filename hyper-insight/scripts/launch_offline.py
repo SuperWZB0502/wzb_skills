@@ -23,6 +23,9 @@ def main(argv=None):
         epilog='服务器端打印报告路径，可将 report.html 下载到本机浏览器查看。')
     parser.add_argument('profiling', type=Path, help='采集目录，或算子 CSV/DB 文件')
     parser.add_argument('--output-dir', type=Path, help='报告与缓存所在目录')
+    parser.add_argument('--work-dir', type=Path, help='Agent 工作目录，默认使用采集输入目录')
+    parser.add_argument('--agent-cli', choices=['local','codex'], help='启用本机 Agent 服务')
+    parser.add_argument('--port', type=int, help='本机服务端口')
     parser.add_argument('--features', choices=('all', 'overview', 'parallel', 'operator'),
                         help='默认分析全部功能。直接传入文件时默认仅分析算子详情。')
     parser.add_argument('--step', help='仅分析指定 Step')
@@ -42,7 +45,7 @@ def main(argv=None):
     output = (args.output_dir or default_output(source)).expanduser().resolve()
     print(f'采集输入 {source}\n解析输出 {output}', flush=True)
     command = ['--profiling', str(source), '--output-dir', str(output), '--features', features]
-    for name in ('step', 'workers', 'log_dir', 'stack_reference'):
+    for name in ('step', 'workers', 'log_dir', 'stack_reference', 'work_dir', 'agent_cli', 'port'):
         value = getattr(args, name)
         if value is not None:
             command.extend(('--' + name.replace('_', '-'), str(value)))

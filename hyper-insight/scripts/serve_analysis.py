@@ -1,5 +1,6 @@
 """Serve trusted Skill reports to the current Linux account."""
 import argparse
+import asyncio
 import html as markup
 import json
 import os
@@ -7,9 +8,11 @@ from pathlib import Path
 import select
 import subprocess
 import sys
+import threading
+import webbrowser
 from typing import Any
 
-from analysis_report import decode_report, digest, embed, payload
+from analysis_report import decode_report, digest, embed, event_index, payload
 from assemble_report import OFFLINE_POLICY
 
 
@@ -17,6 +20,15 @@ def local_owner(transport):
     peer = transport.get_extra_info('peername')
     local = transport.get_extra_info('sockname')
     if not peer or not local or peer[0] != '127.0.0.1' or local[0] != '127.0.0.1':
+        return False
+    if os.name == 'nt':
+        import psutil
+        try:
+            for conn in psutil.net_connections(kind='tcp4'):
+                if conn.laddr == peer and conn.raddr == local and conn.pid and conn.status == 'ESTABLISHED':
+                    return psutil.Process(conn.pid).username() == psutil.Process().username()
+        except (psutil.Error, OSError):
+            return False
         return False
     try:
         with open('/proc/net/tcp') as sockets:
@@ -29,11 +41,30 @@ def local_owner(transport):
     return False
 
 
-def application(paths, directory, port, wake=None, cli=None, source=None, skills=None):
+def report_work_dir(path: Path) -> str:
+    """Read a local workflow only when it belongs to this HTML file."""
+    try:
+        workflow = json.loads(path.with_name('workflow.json').read_text(encoding='utf-8'))
+        if Path(workflow['html']).resolve() != path.resolve():
+            return ''
+        source = workflow.get('input', {})
+        for value in (workflow.get('work_dir'), source.get('requested_path'), source.get('profiling')):
+            if value and Path(value).is_absolute():
+                candidate = Path(value)
+                if candidate.is_file() and not workflow.get('work_dir'):
+                    candidate = candidate.parent
+                return str(candidate.resolve()) if candidate.is_dir() else ''
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+        return ''
+    return ''
+
+
+def application(paths, directory, port, wake=None, cli=None, source=None, skills=None, work_dir=None):
     from aiohttp import web
-    from analysis_queue import Questions, event_index
+    from analysis_queue import Questions
 
     reports: dict[str, str] = {}
+    defaults = {}
     links = []
     address = f'127.0.0.1:{port}'
     origin = f'http://{address}'
@@ -47,6 +78,8 @@ def application(paths, directory, port, wake=None, cli=None, source=None, skills
     for path in paths:
         html = path.read_text(encoding='utf-8')
         key = digest(payload(html, 'pp-schedule-data'))
+        if cli:
+            defaults[key] = str(work_dir) if work_dir else report_work_dir(path)
         info = json.loads(payload(html, 'pp-analysis-data'))
         if key in reports or info.get('report', key) != key or info.get('history') or 'name="pp-live"' in html:
             raise ValueError('请选择不重复、版本一致、未嵌入历史的可信报告')
@@ -105,20 +138,52 @@ def application(paths, directory, port, wake=None, cli=None, source=None, skills
         result = dict(agent=queue.state, revision=queue.revision[key])
         if cli:
             result['backend'] = cli.name
+            if hasattr(cli, 'catalog'):
+                result['agents'] = cli.catalog
+            result['workDir'] = defaults[key]
             result['skills'] = sorted(skills or {})
         if gateway:
             result['settings'] = gateway.public()
         if request.query.get('revision') != queue.revision[key]:
-            result['turns'] = queue.history(key)
+            result['turns'] = queue.history(key, include_options=hasattr(cli, 'catalog'))
         return web.json_response(result)
 
     async def ask(request):
         body = await request.json()
         if gateway and request.headers.get('X-Model-Version') != gateway.version:
             raise web.HTTPConflict()
-        if not isinstance(body, dict) or set(body) != {'text','parent'}:
+        key = request.match_info['report']
+        if not isinstance(body, dict):
             raise web.HTTPBadRequest()
-        return web.json_response(queue.submit(request.match_info['report'], body['text'], body['parent']), status=202)
+        options = cli.validate(body.pop('options', None)) if hasattr(cli, 'catalog') else None
+        selected = body.pop('workDir', defaults.get(key, '')) if cli else ''
+        if set(body) != {'text','parent'} or not isinstance(selected, str):
+            raise web.HTTPBadRequest()
+        if selected:
+            try:
+                candidate = Path(selected)
+                if (not candidate.is_absolute() or selected.startswith(('\\\\', '//'))
+                        or not candidate.is_dir() or not os.access(candidate, os.X_OK)):
+                    raise ValueError
+                selected = str(candidate.resolve(strict=True))
+            except (OSError, ValueError, RuntimeError):
+                return web.json_response({'error':'工作目录不可用，请填写服务所在机器上已有目录的绝对路径'}, status=422)
+        return web.json_response(queue.submit(key, body['text'], body['parent'], selected, options), status=202)
+
+    probe_lock = asyncio.Lock()
+
+    async def probe(request):
+        from analysis_cli import CliError
+        options = cli.validate(await request.json())
+        if probe_lock.locked():
+            return web.json_response({'error': '正在测试连接'}, status=422)
+        packet = dict(report='probe', options=options, scopes=[], messages=['连接测试，请简短回答。'])
+        async with probe_lock:
+            try:
+                await asyncio.wait_for(cli.ask(packet, None, directory, lambda _: None), 60)
+            except (CliError, OSError, ValueError, KeyError, asyncio.TimeoutError):
+                return web.json_response({'error':'测试失败，请检查登录、网络或模型权限'}, status=422)
+        return web.json_response({'ok':True})
 
     async def configure(request):
         from analysis_gateway import SettingsError
@@ -145,6 +210,8 @@ def application(paths, directory, port, wake=None, cli=None, source=None, skills
                             headers={'Content-Disposition':'attachment; filename="analysis.html"'})
 
     app = web.Application(middlewares=[restrict], client_max_size=131072)
+    if hasattr(cli, 'catalog'):
+        app.router.add_post('/api/{report}/probe', probe)
     if gateway:
         app.router.add_post('/api/{report}/settings', configure)
     app.cleanup_ctx.append(queue.listen)
@@ -157,11 +224,17 @@ def application(paths, directory, port, wake=None, cli=None, source=None, skills
 def start_background(arguments):
     process = subprocess.Popen([sys.executable, '-Bu', str(Path(__file__).resolve()), *arguments],
                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               start_new_session=True, text=True)
+                               start_new_session=os.name != 'nt', text=True,
+                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     assert process.stdout is not None
     with process.stdout as stream:
-        ready = select.select([stream], [], [], 180)[0]
-        message = stream.readline() if ready else ''
+        lines = []
+        reader = threading.Thread(target=lambda: lines.append(stream.readline()), daemon=True)
+        reader.start()
+        reader.join(180)
+        if reader.is_alive():
+            process.terminate()
+        message = lines[0] if lines else ''
     if not message.startswith('HyperInsight '):
         process.terminate()
         try:
@@ -176,18 +249,33 @@ def start_background(arguments):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('reports', type=Path, nargs='*')
-    parser.add_argument('--state-dir', type=Path, required=True)
+    parser.add_argument('--state-dir', type=Path)
+    parser.add_argument('--open', action='store_true', help='就绪后打开本机浏览器')
+    parser.add_argument('--work-dir', type=Path, help='覆盖报告默认的 Agent 工作目录')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--agent', action='store_true')
-    mode.add_argument('--agent-cli', metavar='web|auto|codex|PATH', help='网页认证、已授权的本机 CLI 或指定适配器')
+    mode.add_argument('--agent-cli', metavar='local|web|auto|codex|PATH', help='local 使用已登录的 Codex 或 Claude Code')
     mode.add_argument('--wake-socket', type=Path)
     parser.add_argument('--source-root', type=Path, help='显式授权检索的训练源码目录')
     parser.add_argument('--analysis-skill', action='append', default=[], metavar='NAME=SKILL.md')
     parser.add_argument('--background', action='store_true', help='独立运行服务，就绪后输出地址与 PID')
     parser.add_argument('--port', type=int, default=8771)
     args = parser.parse_args()
-    if not sys.platform.startswith('linux') or not 1 <= args.port <= 65535:
-        parser.error('在线服务要求 Linux 和有效本地端口')
+    if os.name == 'nt':
+        if args.agent_cli == 'auto':
+            args.agent_cli = 'local'
+        if args.agent_cli not in ('local','codex'):
+            parser.error('Windows 请使用 --agent-cli local 或 codex')
+        if not args.state_dir:
+            args.state_dir = Path(os.environ['LOCALAPPDATA']) / 'HyperInsight' / str(args.port)
+    elif not args.state_dir:
+        parser.error('请指定 --state-dir')
+    if args.work_dir:
+        args.work_dir = args.work_dir.expanduser().resolve()
+        if not args.agent_cli or not args.work_dir.is_dir():
+            parser.error('--work-dir 需要 --agent-cli 和有效目录')
+    if (os.name != 'nt' and not sys.platform.startswith('linux')) or not 1 <= args.port <= 65535:
+        parser.error('在线服务要求 Windows 或 Linux 和有效本地端口')
     if (args.source_root or args.analysis_skill) and args.agent_cli not in ('auto','codex','web'):
         parser.error('源码和 Skill 授权仅适用于 Codex Agent')
     skills = {}
@@ -210,19 +298,26 @@ def main():
         return
     if not args.reports:
         parser.error('请指定本技能生成的可信 HTML')
-    if args.agent_cli in ('auto','codex','web'):
+    if os.name != 'nt' and args.agent_cli in ('auto','codex','web'):
         from agent_setup import preflight
         errors = preflight(args.agent_cli == 'web')
         if errors:
             parser.error('；'.join(errors))
     try:
         from aiohttp import web
+        if os.name == 'nt':
+            import psutil
     except ImportError:
-        parser.error('在线服务需要 aiohttp，离线报告不依赖此包')
+        parser.error('请安装 scripts/requirements-web.txt 中的在线依赖')
     from analysis_cli import AgentCLI
     cli: Any
     try:
-        if args.agent_cli == 'web':
+        if args.agent_cli == 'local' or (args.agent_cli == 'codex' and os.name == 'nt'):
+            from local_agents import LocalAgents
+            cli = LocalAgents()
+            if not args.background:
+                asyncio.run(cli.detect('codex' if args.agent_cli == 'codex' else None))
+        elif args.agent_cli == 'web':
             try:
                 from analysis_gateway import WebGateway
             except ImportError:
@@ -233,11 +328,14 @@ def main():
         if args.background:
             start_background([arg for arg in sys.argv[1:] if arg != '--background'])
             return
-        app = application(args.reports, args.state_dir, args.port, args.wake_socket, cli, args.source_root, skills)
+        app = application(args.reports, args.state_dir, args.port, args.wake_socket, cli, args.source_root, skills,
+                          args.work_dir)
     except ValueError as error:
         parser.error(str(error))
     def started(message):
         print(f'HyperInsight http://127.0.0.1:{args.port}/', flush=True)
+        if args.open:
+            webbrowser.open(f'http://127.0.0.1:{args.port}/')
     web.run_app(app, host='127.0.0.1', port=args.port, access_log=None, handler_cancellation=False, print=started)
 
 

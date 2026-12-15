@@ -108,7 +108,8 @@ def main(argv=None):
     parser.add_argument('--profiling',type=Path,help='任务根目录、profiling目录、单卡采集目录或ASCEND_PROFILER_OUTPUT')
     parser.add_argument('--output-dir',type=Path,required=True,help='此profiling独立的分析输出目录')
     parser.add_argument('--html',type=Path,help='默认为output-dir/report.html')
-    parser.add_argument('--agent-cli',metavar='web|auto|codex|PATH',help='报告生成后启动独立在线分析服务，web 支持网页认证')
+    parser.add_argument('--work-dir', type=Path, help='Agent 工作目录，默认使用传入的 Profiling 目录')
+    parser.add_argument('--agent-cli',metavar='local|web|auto|codex|PATH',help='local 使用本机 Codex 或 Claude Code')
     parser.add_argument('--port',type=int,default=8771,help='独立在线分析服务的本地端口')
     parser.add_argument('--source-root',type=Path,help='显式授权 Codex 检索的训练源码目录')
     parser.add_argument('--analysis-skill',action='append',default=[],metavar='NAME=SKILL.md')
@@ -182,6 +183,11 @@ def main(argv=None):
     if len(profiles)>1:parser.error('功能产物来自不同profiling，不能合并')
     if probe and profiles and probe['profiling'] not in profiles:parser.error('已有结果与--profiling不一致')
     canonical=probe['profiling'] if probe else next(iter(profiles),None)
+    requested = args.profiling.expanduser().resolve() if args.profiling else None
+    if args.work_dir:
+        args.work_dir = args.work_dir.expanduser().resolve()
+        if not args.work_dir.is_dir():
+            parser.error('Agent 工作目录不存在或不是目录')
     # Reuse the established raw-input path protection before writing any output.
     if not probe and canonical:
         try:
@@ -210,10 +216,19 @@ def main(argv=None):
         args.workers=budget['workers']
         print(json.dumps({'event':'worker_budget',**budget},ensure_ascii=False),flush=True)
         started=time.perf_counter();rendered_pages={};report={'schema_version':1,'skill':'hyper-insight','status':'running',
-            'generated_at':datetime.now(timezone.utc).isoformat(),'input':{'profiling':canonical,'requested_path':str(args.profiling) if args.profiling else None},
+            'generated_at':datetime.now(timezone.utc).isoformat(),'input':{'profiling':canonical,
+            'requested_path':str(requested) if requested else previous.get('input', {}).get('requested_path')},
             'html':str(html),'worker_budget':budget,'package_check':package_check,'features':[],'agent_required':False,'wall_seconds':0}
         source_logs=log_dir or (probe or {}).get('log_dir') or previous.get('input',{}).get('log_dir')
         if source_logs:report['input']['log_dir']=str(source_logs)
+        work_dir = args.work_dir
+        if not work_dir and not requested:
+            work_dir = previous.get('work_dir')
+        if not work_dir and (requested or canonical):
+            original = requested or Path(canonical)
+            work_dir = original.parent if original.is_file() else original
+        if work_dir:
+            report['work_dir'] = str(work_dir)
         if flat_state and canonical==flat_state['source']:
             report['input']['flat_export']={k:flat_state[k] for k in ('analysis_input','rank','rank_basis')}
         write_json(out/'workflow.json',report)
@@ -297,10 +312,16 @@ def main(argv=None):
         summarize(out,report);print(json.dumps({'status':report['status'],'html':str(html),'workflow':str(out/'workflow.json'),'summary':str(out/'summary.md')},ensure_ascii=False))
     if args.agent_cli is not None and not failed and report['rendered']:
         extra=['--source-root',str(args.source_root)] if args.source_root else []
+        if work_dir:
+            extra.extend(['--work-dir', str(work_dir)])
         for entry in args.analysis_skill:
             extra.extend(['--analysis-skill',entry])
+        if os.name != 'nt':
+            extra.extend(['--state-dir', str(out/'.hyperinsight')])
+        elif args.agent_cli in ('auto', 'local', 'codex'):
+            extra.append('--open')
         return subprocess.call([sys.executable,'-B',str(SCRIPTS/'serve_analysis.py'),str(html),
-                                '--state-dir',str(out/'.hyperinsight'),'--port',str(args.port),
+                                '--port',str(args.port),
                                 '--agent-cli',args.agent_cli,'--background',*extra])
     return 2 if failed else 0
 

@@ -1,5 +1,7 @@
 """Local-only regression tests. No model traffic or real CLI installation."""
 import hashlib
+import asyncio
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -8,6 +10,9 @@ from unittest.mock import patch
 
 from agent_setup import install, private_bin, resolve_codex
 from analysis_evidence import Evidence, source_lines
+from analysis_report import digest, selection_evidence
+from serve_analysis import report_work_dir
+from local_agents import LocalAgents, NativeClient
 
 
 class CheckAgent(unittest.TestCase):
@@ -24,6 +29,64 @@ class CheckAgent(unittest.TestCase):
                                   start_us=start,end_us=end) for number,(rank,start,end) in
                  enumerate([(0,2,12),(0,5,18),(1,5,9)])}
         self.evidence = Evidence('',{'events':list(index.values())},index,None,{'example':self.skill})
+
+    def test_local_models(self):
+        agents = LocalAgents()
+        agents.catalog = {'claude': {'small': [], 'large': ['high']}, 'codex': {'other': ['low']}}
+        selected = dict(agent='claude', model='large', effort='high')
+        self.assertEqual(agents.validate(selected), selected)
+        for changes in (dict(agent='codex'), dict(model='small'), dict(effort='fake'), dict(binary='x')):
+            with self.assertRaises(ValueError):
+                agents.validate({**selected, **changes})
+        client = NativeClient('claude', selected, {})
+        args = client.command(None)
+        self.assertEqual(args[args.index('--effort')+1], 'high')
+        self.assertEqual(args[args.index('--tools')+1], '')
+        self.assertEqual(args[args.index('--model')+1], 'large')
+
+    def test_claude_result(self):
+        session = '00000000-0000-4000-8000-000000000001'
+        client = NativeClient('claude', dict(agent='claude',model='',effort=''), {})
+        async def exercise():
+            output = asyncio.StreamReader()
+            output.feed_data(json.dumps(dict(type='result',result='ok',session_id=session)).encode())
+            output.feed_eof()
+            from types import SimpleNamespace
+            proc = SimpleNamespace(stdout=output, wait=lambda: asyncio.sleep(0, result=0))
+            return await client.read_reply(proc, session, lambda _: None)
+        self.assertEqual(asyncio.run(exercise()), dict(session=session,text='ok'))
+
+    def test_report_work_dir(self):
+        html = self.root / 'report.html'
+        workflow = self.root / 'workflow.json'
+        outer = self.root / '多卡 采集'
+        single = outer / 'rank0'
+        single.mkdir(parents=True)
+        metadata = dict(html=str(html), input=dict(requested_path=str(outer), profiling=str(single)))
+        workflow.write_text(json.dumps(metadata), encoding='utf-8')
+        self.assertEqual(report_work_dir(html), str(outer.resolve()))
+        self.assertEqual(report_work_dir(self.root / 'other.html'), '')
+        metadata['work_dir'] = str(single)
+        workflow.write_text(json.dumps(metadata), encoding='utf-8')
+        self.assertEqual(report_work_dir(html), str(single.resolve()))
+        metadata['work_dir'] = str(self.root / 'missing')
+        workflow.write_text(json.dumps(metadata), encoding='utf-8')
+        self.assertEqual(report_work_dir(html), '')
+
+    def test_local_selection(self):
+        html = '<script type="application/json" id="pp-schedule-data">fixture</script>'
+        scope = dict(report=digest('fixture'), step='4', lanes=[[0, 'compute']],
+                     start=4, end=8, count=2, refs=['0'])
+        event = dict(event_id='0', rank=0, step=4, kind='compute', start_us=2, end_us=12)
+        with patch('analysis_report.decode_report', return_value={'events': [event]}):
+            result = selection_evidence(html, '证据范围: ' + json.dumps(scope))
+            self.assertEqual(result[0]['events'], [event])
+            self.assertTrue(result[0]['truncated'])
+            for change in (dict(report='other'), dict(lanes=[[1, 'compute']]), dict(start=12, end=16)):
+                with self.assertRaises(ValueError):
+                    selection_evidence(html, '证据范围: ' + json.dumps({**scope, **change}))
+            with self.assertRaises(ValueError):
+                selection_evidence(html, '没有选区')
 
     def test_compare(self):
         query = dict(query='compare',step=4,start=4,end=14,ranks=[0,1,2])

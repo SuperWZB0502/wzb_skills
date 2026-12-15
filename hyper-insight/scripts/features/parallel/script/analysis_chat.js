@@ -2,6 +2,129 @@ const liveReport = !!reportId && location.protocol === 'http:' && location.hostn
     document.querySelector('meta[name=pp-live]')?.content === reportId;
 let turns = validAnalysis.history || [], currentTurn = '', sending = false, accepting = false, historyRevision;
 let modelSettings;
+let workDirInput;
+let localOptions;
+let restoreAgent;
+const actionRowStyle = 'display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;column-gap:8px';
+const actionButtonStyle = 'margin-bottom:6px;height:32px';
+
+function addLocalAgents(catalog) {
+    const storage = 'hyperinsight.agent.' + reportId;
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem(storage)) || {}; } catch {}
+    const panel = document.createElement('details');
+    panel.open = innerHeight > 760;
+    panel.style.cssText = 'padding:6px 0;border-bottom:1px solid #dae5ec;overflow:auto';
+    panel.style.maxHeight = '42vh';
+    const title = document.createElement('summary');
+    title.style.cssText = 'font-weight:600;color:#116c69;cursor:pointer;overflow-wrap:anywhere';
+    panel.append(title);
+    const row = document.createElement('div');
+    row.style.cssText = 'display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 8px;padding-top:8px';
+    panel.append(row);
+    function menu(name,label) {
+        const field = document.createElement('label');
+        field.textContent = label;
+        field.style.minWidth = '0';
+        const input = document.createElement('select');
+        input.dataset.pp = name;
+        input.setAttribute('aria-label',label);
+        field.append(input);
+        row.append(field);
+        return input;
+    }
+    const agent = menu('local-agent','Agent');
+    const effort = menu('local-effort','思考强度');
+    const model = menu('local-model','模型');
+    const modelRow = document.createElement('div');
+    modelRow.style.cssText = actionRowStyle + ';grid-column:1 / -1';
+    const test = document.createElement('button');
+    test.textContent = '测试连接';
+    test.type = 'button';
+    test.style.cssText = actionButtonStyle;
+    model.style.height = '32px';
+    const status = document.createElement('small');
+    status.setAttribute('role','status');
+    status.style.cssText = 'display:inline;margin:0 0 0 8px;overflow-wrap:anywhere';
+    model.before(status);
+    modelRow.append(model.parentElement,test);
+    row.append(modelRow);
+    const work = workDirInput.parentElement;
+    work.before(panel);
+    panel.append(work);
+    localOptions = () => ({agent:agent.value,model:model.value,effort:effort.value});
+    const names = {codex:'Codex',claude:'Claude Code'};
+    for (const key of Object.keys(names)) if (catalog[key]) agent.add(new Option(names[key],key));
+    if (Object.hasOwn(catalog,saved.agent)) agent.value = saved.agent;
+    function update() {
+        title.textContent = [names[agent.value],model.value || '默认模型',effort.value].filter(Boolean).join(' · ');
+        status.textContent = '';
+        try { localStorage.setItem(storage,JSON.stringify(localOptions())); } catch {}
+    }
+    function levels(value) {
+        const levels = catalog[agent.value][model.value] || [];
+        effort.replaceChildren(new Option('继承默认',''),...levels.map(x=>new Option(x,x)));
+        if (levels.includes(value)) effort.value = value;
+        effort.disabled = !levels.length;
+        update();
+    }
+    function models(value,level) {
+        const list = Object.keys(catalog[agent.value]);
+        model.replaceChildren(new Option('继承默认',''),...list.map(x=>new Option(x,x)));
+        if (list.includes(value)) model.value = value;
+        levels(level);
+    }
+    agent.onchange = () => {
+        currentTurn = '';
+        renderTurns();
+        models();
+    };
+    model.onchange = () => levels();
+    effort.onchange = update;
+    test.onclick = async () => {
+        const current = localOptions();
+        test.disabled = true;
+        status.textContent = '测试中…';
+        let message;
+        try { await requestAnalysis('probe',current); message = '连接成功'; }
+        catch (error) { message = error.message; }
+        if (JSON.stringify(current) === JSON.stringify(localOptions())) status.textContent = message;
+        test.disabled = false;
+    };
+    restoreAgent = options => {
+        if (!options || !Object.hasOwn(catalog,options.agent)) return;
+        agent.value = options.agent;
+        models(options.model,options.effort);
+    };
+    models(saved.model,saved.effort);
+}
+
+function addWorkDirectory(defaultPath) {
+    const field = document.createElement('div');
+    field.style.cssText = actionRowStyle;
+    const label = document.createElement('label');
+    label.textContent = '工作目录';
+    label.style.gridColumn = '1 / -1';
+    label.htmlFor = 'pp-agent-work-dir';
+    workDirInput = document.createElement('input');
+    workDirInput.id = label.htmlFor;
+    workDirInput.style.cssText = 'width:100%;min-width:0;height:32px;margin:6px 0;box-sizing:border-box;padding:5px 9px;border:1px solid #cad6e0;border-radius:6px;font:inherit;color:inherit';
+    workDirInput.placeholder = '临时目录';
+    workDirInput.spellcheck = false;
+    workDirInput.autocomplete = 'off';
+    workDirInput.value = workDirInput.title = defaultPath;
+    workDirInput.oninput = () => { workDirInput.title = workDirInput.value; };
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.textContent = '恢复默认';
+    reset.style.cssText = actionButtonStyle;
+    reset.onclick = () => {
+        workDirInput.value = workDirInput.title = defaultPath;
+        q('chat-error').textContent = '';
+    };
+    field.append(label,workDirInput,reset);
+    q('connection').after(field);
+}
 let markdown;
 function renderMessage(element, text) {
     if (!markdown) {
@@ -97,6 +220,7 @@ async function requestAnalysis(action, body) {
     const response = await fetch(`/api/${reportId}/${action}`,{...options,cache:'no-store'});
     if (action === 'settings' && !response.ok) throw new Error((await response.json()).error || '无法更新配置');
     if (response.status === 409) throw new Error('模型配置已变更，请刷新页面后重试');
+    if (response.status === 422) throw new Error((await response.json()).error);
     if (!response.ok) throw new Error(response.status===400?'请检查区间引用、敏感信息和消息长度':'服务不可用，请检查连接和任务状态');
     return response.json();
 }
@@ -108,7 +232,7 @@ function setAgentState(state, backend) {
     q('connection').textContent = {ready:backend ? `${backend} · 按需启动` : '当前 Agent 已连接',
         unconfigured:'尚未配置模型',changed:'其他页面已更改模型，请刷新后再提问',
         busy:`${backend || '当前 Agent'} 分析中 · 可排队`,wake:'按需唤醒当前 Agent',
-        offline:liveReport?'等待当前 Agent 接收 · 只读':'Agent 辅助分析未开启',disconnected:'连接断开 · 正在重连'}[state];
+        offline:liveReport?'等待当前 Agent 接收 · 只读':'离线报告 · 当前对话复核',disconnected:'连接断开 · 正在重连'}[state];
     q('question').hidden = q('ask').hidden = !accepting;
     if (q('send-range').hidden === accepting) {
         q('send-range').hidden = !accepting;
@@ -126,6 +250,8 @@ async function watchAnalysis() {
             return;
         }
         setAgentState(state.agent,state.backend);
+        if (!workDirInput && typeof state.workDir === 'string') addWorkDirectory(state.workDir);
+        if (state.agents && !localOptions) addLocalAgents(state.agents);
         const selector = q('chat-skill');
         const names = state.skills || [];
         if (selector.dataset.names !== JSON.stringify(names)) {
@@ -137,7 +263,10 @@ async function watchAnalysis() {
             const initial = historyRevision === undefined;
             historyRevision = state.revision;
             turns = state.turns;
-            if (initial && !currentTurn) currentTurn = turns.at(-1)?.id || '';
+            if (initial && !currentTurn) {
+                currentTurn = turns.at(-1)?.id || '';
+                restoreAgent?.(turns.at(-1)?.options);
+            }
             renderTurns();
         }
     } catch { setAgentState('disconnected'); }
@@ -153,11 +282,14 @@ async function sendAnalysis(text, fromRange) {
         const parent = turns.find(turn => turn.id === currentTurn && turn.status === 'done')?.id || '';
         const selected = q('chat-skill').value;
         const question = selected && !text.startsWith('/skill ') ? `/skill ${selected}\n${text}` : text;
-        const result = await requestAnalysis('ask',{text:question,parent});
+        const body = {text:question,parent};
+        if (workDirInput) body.workDir = workDirInput.value;
+        if (localOptions) body.options = localOptions();
+        const result = await requestAnalysis('ask',body);
         q('chat-skill').value = '';
         if (!fromRange && q('question').value === text) q('question').value = '';
         currentTurn = result.id;
-        turns.push(result);
+        turns.push({...result,options:body.options});
         renderTurns();
     } catch (error) { q('chat-error').textContent = error.message; }
     finally { sending = q('ask').disabled = q('send-range').disabled = false; }
@@ -187,7 +319,20 @@ function initializeChat() {
     const notice = document.createElement('div');
     notice.dataset.pp = 'agent-notice';
     notice.hidden = true;
-    notice.innerHTML = '<b>Agent 辅助分析未开启</b><ol><li>离线报告不支持在线会话。</li><li>保存 Profiling 的机器需支持安装并启动 Codex Agent。</li><li>需自行提供符合所在环境安全要求的模型服务。</li></ol>';
+    notice.textContent = modelSettings ? '服务器模型服务尚未配置' : '';
+    if (!liveReport) {
+        const copy = document.createElement('button');
+        copy.textContent = '复制选区给本机 Agent';
+        copy.onclick = () => {
+            if (!zoomableSelection()) {
+                q('chat-error').textContent = '请先在时间轴选择区间';
+                return;
+            }
+            q('chat-error').textContent = '';
+            q('copy-range').click();
+        };
+        notice.append(copy);
+    }
     if (modelSettings) {
         const configure = document.createElement('button');
         configure.textContent = '配置模型服务';
@@ -197,7 +342,11 @@ function initializeChat() {
     q('connection').after(notice);
     q('chat-tab').hidden = false;
     q('chat-tab').onclick = () => showAnalysisTab(true);
-    q('history').onchange = () => { currentTurn = q('history').value; renderTurns(); };
+    q('history').onchange = () => {
+        currentTurn = q('history').value;
+        restoreAgent?.(turns.find(turn => turn.id === currentTurn)?.options);
+        renderTurns();
+    };
     if (!liveReport) {
         setAgentState('offline');
         if (turns.length) showHistoryForSelection();

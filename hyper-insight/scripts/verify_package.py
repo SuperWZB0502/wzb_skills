@@ -23,7 +23,7 @@ def verify(check_hashes=False, full_skill=False):
             errors.append('完整 Skill 清单缺项：' + missing)
         rows.extend(extra)
     required_runtime = {'scripts/agent_setup.py','scripts/analysis_evidence.py','scripts/serve_analysis.py',
-                        'scripts/analysis_cli.py','scripts/features/parallel/script/balance_rules.js'}
+                        'scripts/analysis_cli.py','scripts/local_agents.py','scripts/features/parallel/script/balance_rules.js'}
     for missing in sorted(required_runtime.difference(row['packaged'] for row in manifest['files'])):
         errors.append('运行清单缺项：' + missing)
     for row in rows:

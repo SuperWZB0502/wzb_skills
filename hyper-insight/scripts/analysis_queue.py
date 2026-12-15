@@ -1,7 +1,7 @@
 """Durable per-report questions for a local CLI or an interactive receiver."""
 import asyncio
 import contextlib
-import fcntl
+from pathlib import Path
 import hashlib
 import json
 import os
@@ -13,61 +13,29 @@ import stat
 import sys
 import uuid
 
+if os.name == 'nt':
+    import msvcrt
+else:
+    import fcntl
+
 from analysis_cli import CliError
-from analysis_report import decode_report, payload, safe_text
+from analysis_report import resolve_scopes, safe_text
 
 
 LOCATION = re.compile(r'^(?:证据范围: |相对时间\(us\):)', re.MULTILINE)
 
 
 def private_directory(directory):
+    if os.name == 'nt':
+        root = Path(os.environ['LOCALAPPDATA']).resolve()
+        if not directory.resolve().is_relative_to(root) or directory.resolve() == root:
+            raise PermissionError('Windows 状态目录必须位于当前用户的 LocalAppData 下')
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise PermissionError('需要当前账号独占的工作目录（0700）')
-
-
-def resolve_scopes(text, report, events):
-    lines = re.findall(r'^证据范围: (.+)$', text, re.MULTILINE)
-    if len(lines) > 16:
-        raise ValueError('区间过多')
-    scopes = []
-    for line in lines:
-        query = json.loads(line)
-        start, end, refs = query['start'], query['end'], query['refs']
-        lanes = query['lanes']
-        if (query['report'] != report or not -1e18 < start < end < 1e18 or not isinstance(lanes, list)
-                or not lanes or not all(isinstance(lane, list) and len(lane) == 2 and isinstance(lane[0], int)
-                                        and lane[1] in ('communication','compute','free','copy','uncovered_communication')
-                                        for lane in lanes) or not isinstance(refs, list) or not isinstance(query['count'], int)
-                or not 0 <= len(refs) <= min(query['count'], 24) or len(set(refs)) != len(refs)):
-            raise ValueError('区间不合法')
-        items = []
-        for ref in refs:
-            event = events[ref]
-            if (str(event['step']) != query['step'] or [int(event['rank']), event['kind']] not in lanes
-                    or float(event['start_us']) >= end or float(event['end_us']) <= start):
-                raise ValueError('事件不在所选区间')
-            items.append(event)
-        direction, domain, instance = (query.get(key, '') for key in ('direction', 'domain', 'instance'))
-        if (not re.fullmatch(r'(?:S[1-6]|M[123])?', direction) or domain not in ('','DP','TP','CP','EP','PP')
-                or not re.fullmatch(r'[\w.-]{0,96}', instance)):
-            raise ValueError('区间标签不合法')
-        scopes.append(dict(step=query['step'], start=start, end=end, lanes=lanes, count=query['count'],
-                           direction=direction, domain=domain, instance=instance,
-                           truncated=query['count'] > len(items), events=items))
-    safe_text(json.dumps(scopes, ensure_ascii=False, allow_nan=False))
-    return scopes
-
-
-def event_index(html, report=None):
-    if report is None:
-        report = decode_report(payload(html, 'pp-schedule-data'))
-    fields = ('event_id','rank','step','kind','name','start_us','end_us','op_type','domain','wait_us','input_shapes')
-    result = {str(event['event_id']): {key:event[key] for key in fields if key in event} for event in report['events']}
-    if len(result) != len(report['events']):
-        raise ValueError('重复事件引用')
-    return result
 
 
 class Questions:
@@ -132,6 +100,10 @@ class Questions:
             task TEXT NOT NULL, message TEXT NOT NULL, created TEXT DEFAULT CURRENT_TIMESTAMP)''')
         connection.execute('CREATE INDEX IF NOT EXISTS progress_task ON progress(task)')
         if self.cli:
+            connection.execute('''CREATE TABLE IF NOT EXISTS turn_directories(
+                turn TEXT PRIMARY KEY, path TEXT NOT NULL)''')
+            connection.execute('''CREATE TABLE IF NOT EXISTS turn_options(
+                turn TEXT PRIMARY KEY, settings TEXT NOT NULL)''')
             connection.execute('''CREATE TABLE IF NOT EXISTS cli_heads(
                 turn TEXT PRIMARY KEY, report TEXT NOT NULL, session TEXT UNIQUE NOT NULL)''')
         connection.execute("UPDATE turns SET status='queued' WHERE status='running'")
@@ -139,8 +111,12 @@ class Questions:
     async def listen(self, app):
         private_directory(self.directory)
         channel = self.directory / 'attend.sock'
-        with (self.directory / 'queue.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (self.directory / 'queue.lock').open('a+b') as lock:
+            if os.name == 'nt':
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.open_database()
             server = None if self.cli else await asyncio.start_unix_server(self.accept, path=str(channel), limit=131072)
             worker = asyncio.create_task(self.run())
@@ -193,7 +169,7 @@ class Questions:
             self.changed.set()
             writer.close()
 
-    def history(self, report):
+    def history(self, report, include_options=False):
         progress: dict[str, list[dict]] = {}
         for entry in self.db.execute('''SELECT progress.* FROM progress JOIN turns ON turns.id=progress.task
                                         WHERE turns.report=? ORDER BY progress.rowid''', (report,)):
@@ -202,6 +178,11 @@ class Questions:
         for row in self.db.execute('SELECT * FROM turns WHERE report=? ORDER BY rowid', (report,)):
             turns.append({**dict(row), 'refs':json.loads(row['refs']), 'locations':json.loads(row['locations']),
                           'progress':progress.get(row['id'], [])})
+        if include_options:
+            options = dict(self.db.execute('''SELECT turn, settings FROM turn_options
+                JOIN turns ON turns.id=turn_options.turn WHERE turns.report=?''', (report,)))
+            for turn in turns:
+                turn['options'] = json.loads(options.get(turn['id'], '{}'))
         return turns
 
     def prior(self, report, parent):
@@ -214,17 +195,27 @@ class Questions:
             parent = row['parent']
         return result
 
-    def submit(self, report, text, parent):
+    def submit(self, report, text, parent, work_dir='', options=None):
         if not safe_text(text).strip() or not isinstance(parent, str) or self.state in ('offline', 'unconfigured'):
             raise ValueError('无法接收问题')
         prior = self.prior(report, parent)
+        if options and parent:
+            old = self.db.execute('SELECT settings FROM turn_options WHERE turn=?', (parent,)).fetchone()
+            if not old or json.loads(old['settings'])['agent'] != options['agent']:
+                raise ValueError('切换 Agent 时请新建会话')
         scopes = resolve_scopes(text, report, self.index[report])
         locations = [{key:value for key,value in scope.items() if key != 'events'} for scope in scopes]
         if not locations and prior and not LOCATION.search(text):
             locations = json.loads(prior[0]['locations'])
         identity = uuid.uuid4().hex
-        self.db.execute('INSERT INTO turns(id,report,parent,text,status,locations) VALUES(?,?,?,?,?,?)',
-                        (identity,report,parent,text,'queued',json.dumps(locations)))
+        with self.db:
+            self.db.execute('BEGIN')
+            self.db.execute('INSERT INTO turns(id,report,parent,text,status,locations) VALUES(?,?,?,?,?,?)',
+                            (identity,report,parent,text,'queued',json.dumps(locations)))
+            if self.cli and work_dir:
+                self.db.execute('INSERT INTO turn_directories VALUES(?,?)', (identity, work_dir))
+            if options:
+                self.db.execute('INSERT INTO turn_options VALUES(?,?)', (identity, json.dumps(options)))
         self.revision[report] = uuid.uuid4().hex
         self.changed.set()
         return dict(id=identity, parent=parent, text=text, status='queued', locations=locations)
@@ -250,8 +241,20 @@ class Questions:
 
     async def dispatch_cli(self, packet, parent):
         assert self.pending is not None
+        def directory_for(turn):
+            entry = self.db.execute('SELECT path FROM turn_directories WHERE turn=?', (turn,)).fetchone()
+            return entry['path'] if entry else ''
+
+        packet['work_dir'] = directory_for(self.active)
+        def settings_for(turn):
+            row = self.db.execute('SELECT settings FROM turn_options WHERE turn=?', (turn,)).fetchone()
+            return json.loads(row['settings']) if row else {}
+
+        packet['options'] = settings_for(self.active)
         head = self.db.execute('SELECT session FROM cli_heads WHERE turn=? AND report=?',
                                (parent, self.active_report)).fetchone()
+        if head and (directory_for(parent) != packet['work_dir'] or settings_for(parent) != packet['options']):
+            head = None
         if head:
             self.db.execute('DELETE FROM cli_heads WHERE turn=?', (parent,))
         task = asyncio.create_task(self.cli.ask(packet, head['session'] if head else None,
