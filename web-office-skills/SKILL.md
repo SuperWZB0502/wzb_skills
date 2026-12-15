@@ -1,6 +1,6 @@
 ---
 name: web-office-skills
-description: 安装、运行、更新、打包或排查联邦 Web Office 私有多智能体工作台时使用。涵盖本机、SSH 和 Tailscale 手机访问，以及 Codex、Claude Code 模型服务和会话管理。
+description: 安装、运行、更新、打包或排查联邦 Web Office 私有多智能体工作台时使用。涵盖本机、SSH 与 Tailscale 手机访问，Codex 和 Claude Code 服务，会话分页与压缩、工具原文回查、团队委派续接和受限盲测审批。
 license: See LICENSE in the distributed package
 metadata:
   version: 1.19.0
@@ -37,6 +37,21 @@ Key/OAuth 只在运行期内存，停止/重启需重新提供或授权；浏览
 - 保留会话隔离、原生线程映射、主动只读上下文及实际读取追踪。删除身份先移入小黑屋且保留配置；最终开除清配置并退出名单，会话留公司知识库。永久删除会话、待清理及显式重试见[服务与会话](references/services-conversations.md)。
 - 现场指导时区分电脑和手机输入。电脑 Enter 发送、Alt+Enter 换行，手机回车换行并点发送。正文、图片、阅读和复制操作见[交互说明](references/interaction.md)。手机特有交互见[中文介绍](README.md#阅读输入和图片)。
 - 前端发布与运行层升级分开。核心/依赖/数据库不兼容变化需要计划重启；只使用用户提供的可信本地包，不自动拉取任意上游。见[更新说明](references/updates.md)。
+
+## 会话与工具输出
+
+- 排查「有进度、没有答复」时，先按运行编号核对结束状态。阶段消息不能证明任务成功。成功后只保存最终答复；失败、中断或停止时不将草稿入库。旧会话仅在历史侧栏按运行编号保留最后一条伙伴回复，不能据此判断原消息被删除。见 [任务进度与最终答复](README.md#任务进度与最终答复)。
+
+- 区分阅读和模型上下文：首屏读最近 10 条；压缩默认保留最近 15 条非空消息原文，受字符预算限制。历史记录不会因压缩而删除。排查分页时核对前后端版本，旧数字游标客户端需要刷新。
+- 手动压缩前说明成本：截断不调用模型，语义摘要可能产生费用和延迟。以实际返回的方式为准，不能把回退截断说成语义摘要成功。详见 [上下文压缩](README.md#上下文压缩)。
+- 文件用 `office_read_file` 先搜索再按 `nextOffset` 续读；可传上次的 `digest` 作为 `ifNoneMatch`。工具摘录不是全文。仅当当前任务提供 `office_read_tool_result` 时，按摘录 ID 检索原文；任务授权结束后不可再查。会议和 Codex 官方账号模式不提供代理摘录回查。
+
+## 团队协作
+
+1. 只传话用 `office_message`。用 `office_delegate` 新建独立任务时省略续接标识；续接时沿用同一伙伴、`taskKey` 和项目，或指定原 `conversationId`。只在发起委派的父会话中查询，归属不明时不要猜测。
+2. 用 `office_task_list` 找到运行，按 `runId` 调用 `office_task_progress` 或 `office_task_wait`，把返回的 `nextSeq` 传给下一次的 `afterSeq`。等待超时不等于任务失败。仅被委派的任务可用 `office_task_report` 反馈进展。
+3. 用 `office_steer` 追加指示，每条新指示使用唯一 `requestId`，重试复用原编号和内容。`uncertain` 时先核对进度，不换号重发；`queued` 时跟踪新运行。委派方不能扩大用户授权。
+4. 受限盲测与普通委派分开。先读安装工作根的 `app/scripts/office-blind/README.md`，核对 Linux 隔离环境、独立审批和数据授权。只向 `office_delegate_blind` 传 `agentId` 和 `trialId`，拒绝时不得改用普通委派。核对两份审计末条和产物摘要后仍需独立验收。
 
 ## 长期记忆、技能与项目目录
 
