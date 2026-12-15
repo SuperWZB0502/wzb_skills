@@ -51,7 +51,7 @@ Key/OAuth 只在运行期内存，停止/重启需重新提供或授权；浏览
 1. 只传话用 `office_message`。用 `office_delegate` 新建独立任务时省略续接标识；续接时沿用同一伙伴、`taskKey` 和项目，或指定原 `conversationId`。只在发起委派的父会话中查询，归属不明时不要猜测。
 2. 用 `office_task_list` 找到运行，按 `runId` 调用 `office_task_progress` 或 `office_task_wait`，把返回的 `nextSeq` 传给下一次的 `afterSeq`。等待超时不等于任务失败。仅被委派的任务可用 `office_task_report` 反馈进展。
 3. 用 `office_steer` 追加指示，每条新指示使用唯一 `requestId`，重试复用原编号和内容。`uncertain` 时先核对进度，不换号重发；`queued` 时跟踪新运行。委派方不能扩大用户授权。
-4. 限定委派只给 `office_delegate` 传 agentId、content 和 files。空数组只提供正文，其余路径相对当前工作目录。先核对材料授权，不与项目或续接参数混用。隔离失败不得移除 files 重试。成功后用 `office_task_progress` 的 runId 和 file 分页取回文本，先审核，不自动执行。详见 [限定文件委派](README.md#限定文件委派)。
+4. 限定委派只给 `office_delegate` 传 agentId、content 和 files。空数组只提供正文，其余路径相对当前工作目录。先核对材料授权，不与项目或续接参数混用。仅用于 Linux 可信实验，files 只限定输入副本，终端仍可能读取其他文件和联网。可用 `office_steer` 追加文字。失败不得移除 files 重试。成功后用 `office_task_progress` 的 runId 和 file 分页取回文本，先审核，不自动执行。详见 [限定文件委派](README.md#限定文件委派)。
 
 ## 长期记忆、技能与项目目录
 
