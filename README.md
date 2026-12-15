@@ -8,14 +8,14 @@
 
 | Skill | 说明 | 目录 |
 | ----- | ---- | ---- |
-| profiling-analysis-skills | Ascend/MindSpore/PyTorch profiling 离线分析，生成全局总览和并行通信图 HTML | [profiling-analysis-skills/](profiling-analysis-skills/) |
+| HyperInsight | Ascend/MindSpore/PyTorch profiling 离线分析，生成全局总览和并行通信图 HTML | [hyper-insight/](hyper-insight/) |
 | web-office-skills | 把 Codex 和 Claude Code 放进私有网页工作台的多智能体办公室 | [web-office-skills/](web-office-skills/) |
 
 ## Skills 介绍
 
 以下按上库先后顺序排列。
 
-### 1. profiling-analysis-skills
+### 1. HyperInsight
 
 把已导出的 Ascend / MindSpore / PyTorch TEXT profiling 生成一份离线交互 HTML，包含「全局总览」和「5D 并行通信图」两个功能。无需把 profiling 下载到本地、也无需启动 msinsight 服务；在数据所在机器运行脚本，打开生成的 HTML 即可查看。数据识别、解析、统计、校验、页面渲染和最终拼装全部由随附 Python 脚本完成，HTML 默认使用无损列式压缩与共享字典以降低浏览器内存。
 
@@ -24,9 +24,9 @@
 
 样例：
 
-![profiling-analysis-skills 样例](profiling-analysis-skills/image.png)
+![HyperInsight 样例](hyper-insight/assets/previews/overview.png)
 
-详见 [profiling-analysis-skills/README.md](profiling-analysis-skills/README.md)。
+详见 [hyper-insight/README.md](hyper-insight/README.md)。
 
 ### 2. web-office-skills
 
