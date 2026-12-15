@@ -16,15 +16,11 @@ import re
 import sys
 
 sys.path.append(str(Path(__file__).resolve().parents[3]))
-from training_log import mesh_training_arguments
+from training_log import resolve_training, SUMMARY_KEYS
+sys.path.append(str(Path(__file__).resolve().parents[2] / 'parallel/script'))
+from parallel_domains import resolve_topology
 
 
-SUMMARY_KEYS = {
-    'profiling_ranks': 'world_size', 'GBS': 'global_batch_size',
-    'TP': 'tensor_model_parallel_size', 'CP': 'context_parallel_size',
-    'EP': 'expert_model_parallel_size', 'DP': 'data_parallel_size',
-    'PP': 'pipeline_model_parallel_size', 'MBS': 'micro_batch_size',
-}
 ARGUMENT = re.compile(r'^\s{2}(\w+)\s+\.{2,}\s+(.*?)\s*$')
 MEMORY = re.compile(
     r'\[Rank (\d+)\] \(after (\d+) iterations\) memory \(MB\)'
@@ -37,10 +33,6 @@ def _value(raw):
         return ast.literal_eval(raw)
     except (SyntaxError, ValueError):
         return raw
-
-
-def _positive(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
 def _vector(value, pp):
@@ -56,7 +48,7 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
     """
     profiling = Path(profiling)
     log_root = Path(log_dir) if log_dir is not None else profiling.parent / 'run_log'
-    result = {'summary': {key: None for key in (*SUMMARY_KEYS, 'MBN')},
+    result: dict = {'summary': {key: None for key in (*SUMMARY_KEYS, 'MBN')},
               'per_rank': {}, 'notes': [], 'sources': [], 'warnings': []}
     sources, warnings = result['sources'], result['warnings']
     metadata, infos = {}, {}
@@ -78,14 +70,15 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
             warnings.append(f'卡号 {rank} 与 {path} distributed_args.rank={stated_rank} 不一致，忽略该元数据')
             data = {}
         metadata[rank] = data
-        candidates = sorted(folder.glob('profiler_info*.json'))
-        infos[rank] = read_json(candidates[0]) if len(candidates) == 1 else {}
+        info_paths = sorted(folder.glob('profiler_info*.json'))
+        infos[rank] = read_json(info_paths[0]) if len(info_paths) == 1 else {}
 
     # Read only worker_0 plus explicitly requested global-rank logs, never all
     # worker logs and never profiler traces. Logs use one-based line provenance.
     log_paths = sorted({log_root / f'worker_{r}.log'
                         for r in {*rank_folders, 0}})
-    logs, arguments = {}, {}
+    logs = {}
+    arguments: dict[str, list] = {}
     for path in log_paths:
         if not path.is_file():
             continue
@@ -114,42 +107,16 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
             return None
         return values[0]
 
-    for key,records in mesh_training_arguments(log_root).items():
-        arguments.setdefault(key,[]).extend(records)
-
-    for label, key in SUMMARY_KEYS.items():
-        records = [(rank, data.get('distributed_args', {}).get(key))
-                   for rank, data in metadata.items()
-                   if data.get('distributed_args', {}).get(key) is not None]
-        log_value = argument(key)
-        if records:
-            values = [value for _, value in records]
-            for rank, value in records:
-                sources.append({'file': str(Path(rank_folders[rank]) / 'profiler_metadata.json'),
-                                'line': None, 'type': 'profiler_metadata', 'rank': rank,
-                                'key': f'distributed_args.{key}', 'value': value})
-            if any(value != values[0] for value in values[1:]):
-                warnings.append(f'各卡元数据 {label} 不一致，保留为空')
-                continue
-            chosen = values[0]
-            if log_value is not None and log_value != chosen:
-                warnings.append(f'{label} 元数据与训练日志不一致，采用元数据 {chosen}')
-        else:
-            chosen = log_value
-        if chosen is not None and not _positive(chosen):
-            warnings.append(f'{label} 不是有效正整数，保留为空')
-        else:
-            result['summary'][label] = chosen
-
-    summary = result['summary']
-    if all(summary[k] is not None for k in ('GBS', 'DP', 'MBS')):
-        divisor = summary['DP'] * summary['MBS']
-        if summary['GBS'] % divisor == 0:
-            summary['MBN'] = summary['GBS'] // divisor
-            sources.append({'type': 'derived', 'file': None, 'line': None, 'key': 'MBN',
-                            'formula': 'GBS / (DP * MBS)'})
-        else:
-            warnings.append('GBS / (DP × MBS) 不是整数，MBN 保留为空')
+    rows = [{'rank':rank, 'metadata':data, 'metadata_path':str(Path(rank_folders[rank]) / 'profiler_metadata.json')}
+            for rank, data in metadata.items()]
+    training = resolve_training(rows, log_root, logs)
+    _, topology = resolve_topology(profiling, rows, training, log_root)
+    summary = result['summary'] = training['summary']
+    result['verified_domains'] = topology['roles']
+    result['configuration_conflicts'] = training['conflicts']
+    result['initialization'] = {key:value for key,value in topology['initialization'].items() if key != 'roles'}
+    sources.extend(training['sources'])
+    warnings.extend(training['warnings'] + topology['warnings'])
 
     pp, world = summary['PP'], summary['profiling_ranks']
     layers = argument('num_layer_list')
@@ -164,7 +131,7 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
         result['notes'].append('重计算层数仅在 full/block 且每 Stage 层数列表明确时展示；uniform 的分块大小不当作层数。')
 
     for rank, folder in sorted(rank_folders.items()):
-        row = {'stage': None, '层数': None, '重计算': None, '显存': None,
+        row: dict = {'stage': None, '层数': None, '重计算': None, '显存': None,
                '显存_reserved': None, 'memory_iteration': None, 'pp_group': None}
         result['per_rank'][rank] = row
         groups = metadata[rank].get('parallel_group_info', {})
@@ -175,11 +142,8 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
                     or len(members) != pp or rank not in members
                     or any(not isinstance(member, int) or isinstance(member, bool) for member in members)):
                 continue
-            # Existing exported groups carry no PP type label. Identify a PP
-            # candidate by PP size plus world/PP rank stride, as Feature2 does;
-            # retain this evidence instead of trusting group_rank (all zeros).
-            if (len(set(members)) != pp or any(member < 0 or member >= world for member in members)
-                    or any(b - a != world // pp for a, b in zip(members, members[1:]))):
+            if (topology['roles'].get(group_id) != 'PP' or len(set(members)) != pp
+                    or any(member < 0 or member >= world for member in members)):
                 continue
             candidates.append((group_id, members, members.index(rank)))
         stages = {candidate[2] for candidate in candidates}
@@ -187,7 +151,7 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
             group_id, members, stage = candidates[0]
             row['stage'] = stage
             row['pp_group'] = {'id': group_id, 'members': members,
-                               'evidence': 'PP大小 + world_size/PP步长 + global_ranks中的位置'}
+                               'evidence': '已核验 PP 通信组及 global_ranks 中的顺序'}
             sources.append({'file': str(Path(folder) / 'profiler_metadata.json'),
                             'line': None, 'type': 'parallel_group', 'rank': rank,
                             'key': f'parallel_group_info.{group_id}.global_ranks',

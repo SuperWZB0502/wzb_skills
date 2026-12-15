@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+sys.path.append(str(Path(__file__).resolve().parents[2] / 'parallel/script'))
 from trace_records import iter_trace as _iter_trace
 
 VERSION = 2
@@ -192,6 +193,7 @@ def _sizes(config, metadata):
 
 
 def _resolve_roles(data, contexts, config):
+    from parallel_domains import corroborated_pipeline
     groups = data['metadata'].get('parallel_group_info', {})
     by_group = defaultdict(list)
     for i, event in enumerate(data['events']):
@@ -220,6 +222,16 @@ def _resolve_roles(data, contexts, config):
         explicit = overrides.get(group_id, overrides.get(group_name))
         if explicit in CATEGORIES:
             roles[group_id], reasons[group_id] = explicit, 'explicit communication_group_roles override'
+            continue
+        verified = config.get('verified_domains', {}).get(group_id)
+        if verified:
+            roles[group_id] = verified if verified in CATEGORIES else '其他通信'
+            reasons[group_id] = 'verified topology: ' + verified
+            continue
+        if (config.get('initialization', {}).get('status') != 'verified' and not config.get('configuration_conflicts')
+                and data['rank'] in detail.get('global_ranks', []) and corroborated_pipeline(
+                    detail['global_ranks'], config.get('summary', {}), (event['name'] for event, _ in records))):
+            roles[group_id], reasons[group_id] = 'PP', 'ordered PP coordinates and point-to-point trace'
             continue
         semantic = SEMANTIC_ROLES.get(group_name.casefold())
         if semantic:
@@ -353,19 +365,25 @@ def collect_communication(profiling, rank_folders, config, cache_dir,
                 group_id, names = event['group_id'], contexts[i]
                 category = roles.get(group_id, '其他通信')
                 reason = reasons.get(group_id, 'group role is not established by metadata or runtime context')
+                domain = config.get('verified_domains', {}).get(group_id, category)
+                if reason.startswith('explicit'):
+                    domain = config.get('communication_group_roles', {}).get(group_id, category)
+                if domain in ('其他通信','Grad AR'):
+                    domain = 'unresolved'
                 allreduce = event['name'].casefold().startswith(('hcom_allreduce', 'hccl_allreduce'))
                 is_log = any(LOG_CONTEXT.search(name) for name in names)
                 if allreduce and not is_log and any(GRAD_CONTEXT.search(name) for name in names):
                     category, reason = 'Grad AR', 'allReduce inside a specific gradient norm/sync CPU function'
                 if allreduce and grad_ar_mode == 'pp_allreduce' and roles.get(group_id) == 'PP':
                     category, reason = 'Grad AR', 'explicit PP-allReduce convention; logging semantics may apply'
-                if category == '其他通信':
+                if domain == 'unresolved':
                     unknown[group_id] += 1
                 values[category] += _decimal(event['duration_us'])
                 result['classifications'].append({
                     'rank': rank, 'step': step, 'name': event['name'], 'group_id': group_id,
                     'group_name': data['metadata'].get('parallel_group_info', {}).get(group_id, {}).get('group_name'),
-                    'category': category, 'reason': reason, 'duration_us': event['duration_us'],
+                    'category': category, 'domain': domain, 'purpose': 'Grad AR' if category == 'Grad AR' else None,
+                    'reason': reason, 'duration_us': event['duration_us'],
                     'absolute_start_us': event['absolute_start_us'], 'cpu_context': names})
             events = [event for _, event in records]
             duration_sum = sum(values.values())

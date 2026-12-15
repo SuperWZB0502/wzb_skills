@@ -82,6 +82,7 @@ def normalize_input(value, logs=None):
 
 def input_states(probe, extra=()):
     paths=set(extra)
+    paths.update(str(path) for path in Path(probe['log_dir']).glob('*.log'))
     for row in probe['ranks']:
         paths.update(row[k] for k in ('info','metadata','trace','csv'))
         paths.add(str(Path(row['folder'])/'FRAMEWORK/mindspore.op_range'))

@@ -535,9 +535,9 @@ function positionZoomButton() {
     const area = layout.getBoundingClientRect();
     const minX = Math.max(clip.left, 0), maxX = Math.min(clip.right, innerWidth);
     const minY = Math.max(clip.top, chartBox.top + laneTop * scale, 0), maxY = Math.min(clip.bottom, innerHeight);
-    const buttons = [...actions.children];
+    const buttons = [...actions.children].filter(button => !button.hidden);
     const width = Math.max(...buttons.map(button => button.offsetWidth));
-    const height = buttons.reduce((total, button) => total + button.offsetHeight, 0) + 4;
+    const height = buttons.reduce((total, button) => total + button.offsetHeight, 0) + 4 * (buttons.length - 1);
     const gap = 5;
     const rightward = rangeSelection.rightward;
     const downward = rangeSelection.downward;
@@ -545,7 +545,9 @@ function positionZoomButton() {
     const fitY = Math.max(minY, Math.min(maxY - height, downward ? y - height : y));
     const horizontal = [[r + gap, fitY], [l - width - gap, fitY]];
     const candidates = rightward ? horizontal : horizontal.slice().reverse();
-    const fit = candidates.find(([a, c]) => a >= minX && a + width <= maxX && c >= minY && c + height <= maxY);
+    const dock = q(q('assistant-body').hidden ? 'assistant-open' : 'assistant-body').getBoundingClientRect();
+    const fit = candidates.find(([left, top]) => left >= minX && left + width <= maxX && top >= minY && top + height <= maxY &&
+        (left + width <= dock.left || top + height <= dock.top || left >= dock.right || top >= dock.bottom));
     const parent = fit ? layout : q('box-status');
     if (actions.parentElement !== parent) parent.append(actions);
     if (fit) {

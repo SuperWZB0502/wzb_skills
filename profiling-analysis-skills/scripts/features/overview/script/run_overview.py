@@ -9,14 +9,15 @@ from workflow_support import (InputProblem,Progress,normalize_input,input_states
     digest,code_key,outputs_state,outputs_match,lock_file,write_delivery,capture_logs,finish_action,ensure_output_paths)
 FEATURE=Path(__file__).resolve().parents[1]
 CORE=['cluster_step_time.py','overview_config.py','overview_communication.py','global_overview.py','run_overview.py',
-      '../../../training_log.py','../../../trace_records.py']
+      '../../../training_log.py','../../../trace_records.py', *['../../parallel/script/'+name+'.py' for name in
+      ('parallel_domains','domain_trace','global_communication','mindspeed_domains','parallel_domain_registry','hyperparallel_domains')]]
 
 def capabilities(report,probe):
     summary=report['overview']['summary'];rows=[r for rows in report['steps'].values() for r in rows]
     c={'step_metrics':{'status':'complete','reason':f'{len(report["ranks"])}卡，{len(report["steps"])}个Step'},
        'training_configuration':{'status':'complete' if all(summary.get(k) is not None for k in ('GBS','MBS','MBN','TP','CP','EP','DP','PP')) else 'partial','reason':'读取元数据和训练日志；缺失字段保持未知'},
        'memory':{'status':'complete' if all(r.get('显存') is not None for r in rows) else 'partial','reason':'缺少采集结束附近的显存记录时不使用后续迭代峰值','action':'需要完整显存时补充采集或对应日志。'}}
-    unknown=[e for e in load_json(Path(probe['output_dir'])/'communication_breakdown.json').get('classifications',[]) if 'not established' in e.get('reason','') or 'conflicting' in e.get('reason','')]
+    unknown=[event for event in load_json(Path(probe['output_dir'])/'communication_breakdown.json').get('classifications',[]) if event.get('domain')=='unresolved']
     missing=any(r.get('PP') is None for r in rows)
     c['communication_roles']={'status':'partial' if unknown or missing else 'complete','reason':f'{len(unknown)}个事件语义未确认；未确认值保留其他通信/未知','needs_agent':bool(unknown),'action':'先查看communication_breakdown.json的小规模分类证据；确认后提供--domain-roles映射。'}
     if probe['issues']:c['input_coverage']={'status':'partial','reason':str(probe['issues'])}

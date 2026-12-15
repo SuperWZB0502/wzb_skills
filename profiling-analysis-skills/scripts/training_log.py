@@ -1,5 +1,6 @@
 """Read process counts, mesh degrees and batch parameters from training log headers."""
 from collections import defaultdict
+import ast
 from pathlib import Path
 import re
 
@@ -12,6 +13,75 @@ INIT_KEYS = {'dp_size':'data_parallel_size', 'pp_size':'pipeline_model_parallel_
 PARAMETER_KEYS = {'pipeline_parallel_size':'pipeline_model_parallel_size',
                   'tensor_parallel_size':'tensor_model_parallel_size',
                   'expert_parallel_size':'expert_model_parallel_size'}
+
+SUMMARY_KEYS = {
+    'profiling_ranks': 'world_size', 'GBS': 'global_batch_size',
+    'TP': 'tensor_model_parallel_size', 'CP': 'context_parallel_size',
+    'EP': 'expert_model_parallel_size', 'DP': 'data_parallel_size',
+    'PP': 'pipeline_model_parallel_size', 'MBS': 'micro_batch_size',
+}
+TRAINING_ARGUMENT = re.compile(r'^\s+(\w+)\s+\.{2,}\s+(.*?)\s*$')
+
+
+def resolve_training(rows, log_dir, logs=None):
+    records = mesh_training_arguments(log_dir)
+    warnings, sources, conflicts = [], [], []
+    keys = set(SUMMARY_KEYS.values()) | {'rampup_batch_size'}
+    for rank in sorted({0, *(int(row['rank']) for row in rows)}):
+        path = Path(log_dir) / f'worker_{rank}.log'
+        if not path.is_file():
+            continue
+        lines = logs.get(path, []) if logs is not None else path.read_text(errors='replace').splitlines()
+        for number, line in enumerate(lines, 1):
+            match = TRAINING_ARGUMENT.match(line)
+            if match and match[1] in keys:
+                key, raw = match.groups()
+                try:
+                    value = ast.literal_eval(raw)
+                except (SyntaxError, ValueError):
+                    value = raw
+                records[key].append((value, {'file': str(path), 'line': number, 'key': key,
+                                             'type': 'run_log_argument', 'value': raw}))
+    for row in rows:
+        args = row['metadata'].get('distributed_args') or {}
+        if args.get('rank', row['rank']) != row['rank']:
+            warnings.append(f"卡号 {row['rank']} 与元数据不一致，忽略该卡配置")
+            continue
+        for key in keys.intersection(args):
+            if args[key] is not None:
+                records[key].append((args[key], {'type':'profiler_metadata', 'rank':row['rank'],
+                    'file':row.get('metadata_path'), 'line':None, 'key':'distributed_args.'+key, 'value':args[key]}))
+    summary = dict.fromkeys([*SUMMARY_KEYS, 'MBN'])
+    for label, field in SUMMARY_KEYS.items():
+        entries = records.get(field, [])
+        if not entries:
+            continue
+        sources.extend(source for _, source in entries)
+        value = entries[0][0]
+        if any(type(item) is not int or item <= 0 or item != value for item, _ in entries):
+            conflicts.append(label)
+            warnings.append(f'{label} 配置冲突或不是有效正整数，保留未知')
+        else:
+            summary[label] = value
+    dimensions = ('TP', 'CP', 'DP', 'PP', 'profiling_ranks')
+    if all(summary[key] for key in dimensions):
+        if summary['TP'] * summary['CP'] * summary['DP'] * summary['PP'] != summary['profiling_ranks']:
+            conflicts.extend(dimensions)
+            warnings.append('world_size 与 TP×CP×DP×PP 不一致，禁用配置推导')
+            for key in dimensions:
+                summary[key] = None
+    rampup = records.get('rampup_batch_size', [])
+    sources.extend(source for _, source in rampup)
+    if any(value is not None for value, _ in rampup):
+        warnings.append('启用了 batch size rampup，不使用静态 GBS 推断 MBN')
+    elif all(summary[key] for key in ('GBS', 'DP', 'MBS')):
+        count, remainder = divmod(summary['GBS'], summary['DP'] * summary['MBS'])
+        if remainder:
+            warnings.append('GBS / (DP × MBS) 不是整数，MBN 保留为空')
+        else:
+            summary['MBN'] = count
+            sources.append({'type':'derived','file':None,'line':None,'key':'MBN','formula':'GBS / (DP * MBS)'})
+    return {'summary':summary, 'sources':sources, 'warnings':warnings, 'conflicts':conflicts}
 
 
 def training_log_paths(log_dir):

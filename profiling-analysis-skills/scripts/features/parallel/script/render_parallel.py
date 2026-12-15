@@ -4,12 +4,24 @@ from pathlib import Path
 from workflow_support import load_json,write_json,file_state,code_key,digest,update_section
 
 
+def chat_bundle():
+    script = Path(__file__).resolve().parent
+    library = (script / 'markdown-it.min.js').read_text(encoding='utf-8').replace('</script', '<\\/script')
+    license_text = (script / 'markdown-it.LICENSE').read_text(encoding='utf-8')
+    chat = (script / 'analysis_chat.js').read_text(encoding='utf-8')
+    markdown = 'const markdownEngine=(()=>{const module={exports:{}},exports=module.exports;\n' + library + '\nreturn module.exports;})();'
+    return '\n'.join([chat, '/*! ' + license_text + ' */', markdown])
+
+
 def timeline_section(encoded, summary, details, layers):
     script = Path(__file__).resolve().parent
     section = (script / 'parallel_timeline.html').read_text(encoding='utf-8')
     for name, filename in (('__COLUMN_UI__', 'compact_timeline.js'), ('__DETAIL_UI__', 'detail_panels.js'),
                            ('__INTERACTION_UI__', 'timeline_interactions.js')):
         section = section.replace(name, (script / filename).read_text(encoding='utf-8'))
+    assistant = '\n'.join((script / name).read_text(encoding='utf-8') for name in ('balance_rules.js', 'timeline_assistant.js'))
+    section = section.replace('__ASSISTANT_UI__', assistant)
+    section = section.replace('__ASSISTANT_CHAT__', chat_bundle())
     layer_data = json.dumps(layers, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
     marker_data = (script / 'mindstudio_timeline.json').read_text(encoding='utf-8').replace('<', '\\u003c')
     return (section.replace('__DATA__', encoded).replace('__SUMMARY__', summary)
@@ -81,7 +93,8 @@ def render(output_dir,html,payload_html=None):
     envelope=json.loads(encoded)
     details=encode_details(detail_data,embedded_refs=envelope.get('detail_refs_embedded',False))
     section=timeline_section(encoded,encode_summary(presentation),details,rendered_layers(out,source,script))
-    update_section(html,START,END,section)
+    dock = (script / 'analysis_dock.html').read_text(encoding='utf-8')
+    update_section(html,START,END,'<!-- MSINSIGHT:assistant:START -->' + dock + '<!-- MSINSIGHT:assistant:END -->' + section)
     return {'html':str(Path(html).resolve()),'payload_cache_hit':hit,'payload':str(cached),'operator_details':details_stats}
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output-dir',type=Path,required=True);p.add_argument('--html',type=Path,required=True);p.add_argument('--payload-from-html',type=Path);a=p.parse_args();print(render(a.output_dir,a.html,a.payload_from_html))

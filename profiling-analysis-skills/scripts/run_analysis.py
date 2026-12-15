@@ -61,6 +61,30 @@ def run_child(command,log_path):
     return code,round(time.perf_counter()-started,3)
 
 
+def check_consistency(out):
+    required = ('overview/configuration.json','parallel/presentation_summary.json',
+                'parallel/domains/audit.json','overview/communication_breakdown.json')
+    if any(not (out/name).is_file() for name in required):
+        return ['缺少总览或时间线的校验数据，请使用原始采集重新解析。']
+    overview = read_json(out/'overview/configuration.json')['summary']
+    timeline = read_json(out/'parallel/presentation_summary.json')['summary']
+    issues = []
+    for key, value in timeline.items():
+        if value != overview.get('profiling_ranks' if key == 'total_ranks' else key):
+            issues.append(f'总览与时间线的 {key} 不一致，请复核训练日志、采集范围及缓存。')
+    groups = read_json(out/'parallel/domains/audit.json')['groups']
+    domains = {group['group_id']:group['domain'] for group in groups if group['event_count']}
+    events = read_json(out/'overview/communication_breakdown.json').get('classifications', [])
+    if any('domain' not in event for event in events):
+        issues.append('旧版通信分类缺少独立的域标识，请重新解析后核对。')
+        return issues
+    mismatched = {event['group_id'] for event in events if event['group_id'] in domains
+                  and event.get('domain') != domains[event['group_id']]}
+    if mismatched:
+        issues.append(f'{len(mismatched)} 个通信组在总览与时间线中分类不同，请核对组元数据和调用证据。')
+    return issues
+
+
 def summarize(out,report):
     write_json(out/'workflow.json',report)
     lines=['# Profiling分析结果','',f'状态：{report["status"]}',f'HTML：{report["html"]}',
@@ -84,6 +108,10 @@ def main(argv=None):
     parser.add_argument('--profiling',type=Path,help='任务根目录、profiling目录、单卡采集目录或ASCEND_PROFILER_OUTPUT')
     parser.add_argument('--output-dir',type=Path,required=True,help='此profiling独立的分析输出目录')
     parser.add_argument('--html',type=Path,help='默认为output-dir/report.html')
+    parser.add_argument('--agent-cli',metavar='web|auto|codex|PATH',help='报告生成后启动独立在线分析服务，web 支持网页认证')
+    parser.add_argument('--port',type=int,default=8771,help='独立在线分析服务的本地端口')
+    parser.add_argument('--source-root',type=Path,help='显式授权 Codex 检索的训练源码目录')
+    parser.add_argument('--analysis-skill',action='append',default=[],metavar='NAME=SKILL.md')
     parser.add_argument('--features',choices=['all',*FEATURES],default='all')
     parser.add_argument('--log-dir',type=Path);parser.add_argument('--step');parser.add_argument('--workers',type=int,help='手动指定逐卡并发；默认按CPU、内存、实采卡数自动选择，最多8')
     parser.add_argument('--domain-roles',type=Path);parser.add_argument('--grad-ar-mode',choices=['gradient','pp_allreduce'],default='gradient')
@@ -92,6 +120,10 @@ def main(argv=None):
     mode=parser.add_mutually_exclusive_group();mode.add_argument('--render-only',action='store_true');mode.add_argument('--validate-only',action='store_true')
     parser.add_argument('--browser-check',action='store_true');parser.add_argument('--refresh',action='store_true');parser.add_argument('--reindex',action='store_true')
     args=parser.parse_args(argv)
+    if (args.source_root or args.analysis_skill) and args.agent_cli not in ('auto','codex','web'):
+        parser.error('源码和 Skill 授权仅适用于 Codex Agent')
+    if args.agent_cli is not None and (args.validate_only or args.features not in ('all','parallel') or not 1<=args.port<=65535):
+        parser.error('--agent-cli 需要生成包含时间轴的 HTML 并指定有效端口')
     if args.workers is not None and args.workers<1:parser.error('workers必须大于0')
     if not args.profiling and not (args.render_only or args.validate_only):parser.error('首次分析需要--profiling')
     if args.stack_reference and (args.features not in ('all','parallel') or args.communication_only or args.render_only or args.validate_only):
@@ -239,6 +271,10 @@ def main(argv=None):
                 item['html']=str(feature_html)
                 report['features'].append(item);report['wall_seconds']=round(time.perf_counter()-started,3);write_json(out/'workflow.json',report)
             if rendered_pages:
+                if {'overview','parallel'} <= rendered_pages.keys():
+                    report['consistency_warnings'] = check_consistency(out)
+                    if report['consistency_warnings']:
+                        report.setdefault('warnings', []).extend(report['consistency_warnings'])
                 aliases={out:'analysis-result'}
                 if canonical:
                     source=Path(canonical)
@@ -258,7 +294,14 @@ def main(argv=None):
         report.update(status='error' if all(item['returncode'] for item in report['features']) else 'partial' if failed or report.get('warnings') or any(item['status']=='partial' for item in report['features']) else 'complete',
             agent_required=failed,wall_seconds=round(time.perf_counter()-started,3),html_exists=html.is_file(),rendered=bool(rendered_pages))
         summarize(out,report);print(json.dumps({'status':report['status'],'html':str(html),'workflow':str(out/'workflow.json'),'summary':str(out/'summary.md')},ensure_ascii=False))
-        return 2 if failed else 0
+    if args.agent_cli is not None and not failed and report['rendered']:
+        extra=['--source-root',str(args.source_root)] if args.source_root else []
+        for entry in args.analysis_skill:
+            extra.extend(['--analysis-skill',entry])
+        return subprocess.call([sys.executable,'-B',str(SCRIPTS/'serve_analysis.py'),str(html),
+                                '--state-dir',str(out/'.hyperinsight'),'--port',str(args.port),
+                                '--agent-cli',args.agent_cli,'--background',*extra])
+    return 2 if failed else 0
 
 
 if __name__=='__main__':raise SystemExit(main())
