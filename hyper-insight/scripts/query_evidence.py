@@ -75,7 +75,7 @@ def main(argv=None):
         script=Path(__file__).resolve().parents[1]/feature_folder/'script'
     directory = args.output_dir.expanduser().resolve() / args.feature
     sys.path.insert(0, str(script))
-    spec = importlib.util.spec_from_file_location('_wzb_feature_query', script / 'query_evidence.py')
+    spec = importlib.util.spec_from_file_location('_hyperinsight_feature_query', script / 'query_evidence.py')
     try:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

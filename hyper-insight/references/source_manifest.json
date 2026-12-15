@@ -51,7 +51,7 @@
     {
       "packaged": "scripts/assemble_report.py",
       "source": "skill-local",
-      "sha256": "026e4077e3c7fffd3e6fbae666ec5db4341cb3f4c5cf5da2ba5594dae7a1fadc"
+      "sha256": "3297f818f8ef4136bb7cae5c75c5d6af2dc1ae12162b827996b07189b4e2cef8"
     },
     {
       "packaged": "scripts/benchmark_html.py",
@@ -66,7 +66,7 @@
     {
       "packaged": "scripts/features/operator/script/browser_check.py",
       "source": "skill-local",
-      "sha256": "fd91146b2ca80099a52c5059acc0c6c29eb71b09f3732c4046d95c81222fb1f8"
+      "sha256": "f7eba38ea3ecd4733ad027bd0cc1e74ab9d2ce7869b8d7fcecd216a342f2b847"
     },
     {
       "packaged": "scripts/features/operator/script/operator_data.py",
@@ -101,7 +101,7 @@
     {
       "packaged": "scripts/features/overview/script/global_overview.html",
       "source": "msinsight调研/功能01_每卡Step耗时统计/script/global_overview.html",
-      "sha256": "d48176fb7edfbf664e752483ed93fba9c46eed76be0b0e66bbb32e7babdd46a5"
+      "sha256": "fc7989cfd0d5188978866e65d28d8082aa1125df4eb6cd46e2a71d058f13b929"
     },
     {
       "packaged": "scripts/features/overview/script/global_overview.py",
@@ -231,7 +231,7 @@
     {
       "packaged": "scripts/features/parallel/script/parallel_timeline.html",
       "source": "msinsight调研/功能02_5D并行通信图/script/parallel_timeline.html",
-      "sha256": "5b2304ae732edd556b153623db0aa85de64a764033fbff95a28f9749f3b364ea"
+      "sha256": "8257410efa5257ee037ee96717b9b1171c8ce94d7f235fefa96bd32ae434b06f"
     },
     {
       "packaged": "scripts/features/parallel/script/parallel_workers.py",
@@ -271,7 +271,7 @@
     {
       "packaged": "scripts/features/parallel/script/render_parallel.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/render_parallel.py",
-      "sha256": "c3224ebff51c09464489c6490b7306e120c6b29f8561d38d49fce9abe79ef5b7"
+      "sha256": "0c3b1053571e0de0df1193e753919609a51233c610e0464296c534a563077e72"
     },
     {
       "packaged": "scripts/features/parallel/script/run_parallel.py",
@@ -356,7 +356,7 @@
     {
       "packaged": "scripts/query_evidence.py",
       "source": "skill-local",
-      "sha256": "4d1e227a8cbcc6501af8a0f826310c58178450e7e13c9e7dd8f8547005f40954"
+      "sha256": "d821a5d87f446f5387916c78eb1914e2802fdf4596bc380b22ab35a1c2accdf4"
     },
     {
       "packaged": "scripts/report_lock.py",
@@ -371,7 +371,7 @@
     {
       "packaged": "scripts/run_analysis.py",
       "source": "skill-local",
-      "sha256": "4e3b6ae07b9a9de245ff7795d39dc3c94f22faadc7555c42562fac6909ee80a5"
+      "sha256": "21bac5b78aa3a6bb17cc7fb55a43d048dbfc31b4f163296bd1c68ce6f6f3dce1"
     },
     {
       "packaged": "scripts/training_log.py",
@@ -431,7 +431,7 @@
     {
       "packaged": "scripts/serve_analysis.py",
       "source": "skill-local",
-      "sha256": "9af175d6738fa554baf2091b400d9983b12e1618cd99e5d81b8c655e17621683"
+      "sha256": "6f33cf82752aedee7e6586d031da787cc8b9b6e19b30355853a802be8b7f118f"
     },
     {
       "packaged": "scripts/features/parallel/script/timeline_assistant.js",
@@ -457,19 +457,19 @@
   "skill_files": [
     {
       "packaged": "README-linux.md",
-      "sha256": "4b1ca15b617ba1284179148235d3ac47d7c479b4f64d11c1644263f5238d1a99"
+      "sha256": "d82744defcc2797e8996e5144249f51ec2a5780eafa3b01b25c3323c7969381d"
     },
     {
       "packaged": "README.md",
-      "sha256": "c93b9f1739b6f70935817902a72a7f592ceabdbf6e5a851d0e34915160ce1e63"
+      "sha256": "b4dd2ac46558517051cb102876ec5d4ec7eea9b4d9394ed253409f1a73e0b476"
     },
     {
       "packaged": "SKILL.md",
-      "sha256": "27b78acf18037f1045b6795bcee5f71aa6420734c24610042cfaea3b37f7deba"
+      "sha256": "80a4b53b9fbf4df3bd73a4560c48f18c563411edeb19f7ed8fe74d7e584e241b"
     },
     {
       "packaged": "agents/openai.yaml",
-      "sha256": "8a50ac407d2ff62f740b84866399fee0a4dc234739788c0dbfbb444f0d120471"
+      "sha256": "c7cfdaf289fb9688fbc23ad83ff9c10347f7d96a4f284de4cf9d27a8145a274b"
     },
     {
       "packaged": "assets/previews/overview.png",
@@ -481,11 +481,11 @@
     },
     {
       "packaged": "assets/previews/preview_manifest.json",
-      "sha256": "e9e84a307f36b45b1b06628adee124e987fc2ff4c37bd8e6a8b79894d6eea72a"
+      "sha256": "d389ab052477eeb485bd0230a56567c35dbf3c4388cd093d45e81467cb689a4f"
     },
     {
       "packaged": "references/assistant.md",
-      "sha256": "c140526a1f7fe7c409e3546ec7a3be09059be40431526a96d534f7140d89ce77"
+      "sha256": "481e1414efcaa2f9bb2f172da29bc378f2043c6208d2f6c0a6b6cda782a2a292"
     },
     {
       "packaged": "references/commands.md",
@@ -497,31 +497,31 @@
     },
     {
       "packaged": "references/features.md",
-      "sha256": "80a734bfe764d7b51f0e96b53295380e506462a5c1f023d42e00b776be42b9d8"
+      "sha256": "8d9c384782b9e7c1ae8018cbb5cfb3b5cb0697fe119a42ca5d435a0abea35eb8"
     },
     {
       "packaged": "references/html-performance-results.json",
-      "sha256": "2556db76ef5c63ac3e759617761ec633da9c96845facb15be64920eba24309f8"
+      "sha256": "7a205f74ec686cff2dc9b8c7b2193be28ba09ba4f31e2c10649ca5159ce9d1da"
     },
     {
       "packaged": "references/html-performance.md",
-      "sha256": "aeed43b0e3c3751dccd0c035c2c35709441b9941bdbd14cd35b7c872ae2d46ed"
+      "sha256": "5afdbe46e777048e4c7bd9fe915f989db14192cc2a07d7093f0d0216cfdd12ef"
     },
     {
       "packaged": "references/performance-results.json",
-      "sha256": "075ec9e628f10843d22fdb36401cd9676031a956d545f5ee08bfe47479eb1432"
+      "sha256": "dda182eac0cd07e4ca6e3a4cad6e40feeff91767b158da732c2e71fc1c7fa0e3"
     },
     {
       "packaged": "references/performance.md",
-      "sha256": "02f015457296675bda15f7179702874a69c29c1dcf8b0ae570f65e5614543801"
+      "sha256": "b0b5604f507a9d33b92dab60e63538d0b8c1e780cd9c5c4418bf4aba24f5d06f"
     },
     {
       "packaged": "references/source-provenance.md",
-      "sha256": "c2085c5297c99c10d54a343f7cf9b7b59de0d3ea0e60068da4adae7baa5c5446"
+      "sha256": "28fbb01c2ab83467181821227ceee1a7532f9dfb18f5b3406378d3e19e90be80"
     },
     {
       "packaged": "scripts/build_linux_bundle.py",
-      "sha256": "677e5b7dc79213697a0056aaf1f4876f7a5aaa0b039b086a3737f62931a31020"
+      "sha256": "a159843395046927fff0229175b41a3f8db032482a40395f04ad72b31c527c03"
     },
     {
       "packaged": "scripts/features/parallel/script/check_rules.cjs",

@@ -87,7 +87,7 @@ def build(arch, output_dir, cache):
     manifest = ROOT / 'references/source_manifest.json'
     rows = json.loads(manifest.read_text(encoding='utf-8'))['files']
     output_dir.mkdir(parents=True, exist_ok=True)
-    title = f'profiling-analysis-linux-{arch}'
+    title = f'hyper-insight-linux-{arch}'
     archive_path = output_dir / f'{title}.tar.gz'
     temporary = archive_path.with_name(archive_path.name + '.tmp')
     with tarfile.open(temporary, 'w:gz', compresslevel=6) as archive:

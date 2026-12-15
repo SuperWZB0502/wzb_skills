@@ -90,7 +90,7 @@ def application(paths, directory, port, wake=None, cli=None, source=None, skills
     async def home(request):
         if len(reports) == 1:
             raise web.HTTPFound('/report/' + next(iter(reports)))
-        return web.Response(text='<meta charset="utf-8"><title>性能拆解</title><h2>性能拆解</h2><ul>' +
+        return web.Response(text='<meta charset="utf-8"><title>HyperInsight</title><h2>HyperInsight</h2><ul>' +
                                  ''.join(links) + '</ul>', content_type='text/html')
 
     async def report_page(request):

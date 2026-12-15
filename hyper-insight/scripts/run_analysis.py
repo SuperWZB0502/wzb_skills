@@ -41,7 +41,7 @@ def write_json(path,value):
 
 
 def input_helper():
-    spec=importlib.util.spec_from_file_location('_wzb_input_support',FEATURES['overview'][1].parent/'workflow_support.py')
+    spec=importlib.util.spec_from_file_location('_hyperinsight_input_support',FEATURES['overview'][1].parent/'workflow_support.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
 
 
@@ -87,7 +87,7 @@ def check_consistency(out):
 
 def summarize(out,report):
     write_json(out/'workflow.json',report)
-    lines=['# Profiling分析结果','',f'状态：{report["status"]}',f'HTML：{report["html"]}',
+    lines=['# HyperInsight 分析结果','',f'状态：{report["status"]}',f'HTML：{report["html"]}',
            f'输入：{report["input"].get("profiling","未指定")}',f'总耗时：{report["wall_seconds"]:.3f}秒','',
            '| 功能 | 状态 | 模式 | 耗时（秒） |','| --- | --- | --- | ---: |']
     flat=report['input'].get('flat_export')
@@ -195,7 +195,8 @@ def main(argv=None):
     out.mkdir(parents=True,exist_ok=True)
     with output_lock(out/'.analysis.lock'):
         previous=read_json(out/'workflow.json') if (out/'workflow.json').exists() else {}
-        if previous.get('skill')=='wzb-profiling-analysis' and previous.get('input',{}).get('profiling') not in (None,canonical):
+        # Protect prior reports across skill renames using their recorded input.
+        if previous.get('input', {}).get('profiling') not in (None, canonical):
             parser.error('该输出目录已绑定另一个profiling；请为本次输入使用独立输出目录')
         analysis_input=args.profiling
         if flat and not cached_mode:
@@ -208,7 +209,7 @@ def main(argv=None):
         budget=choose_workers(probe,args.workers)
         args.workers=budget['workers']
         print(json.dumps({'event':'worker_budget',**budget},ensure_ascii=False),flush=True)
-        started=time.perf_counter();rendered_pages={};report={'schema_version':1,'skill':'wzb-profiling-analysis','status':'running',
+        started=time.perf_counter();rendered_pages={};report={'schema_version':1,'skill':'hyper-insight','status':'running',
             'generated_at':datetime.now(timezone.utc).isoformat(),'input':{'profiling':canonical,'requested_path':str(args.profiling) if args.profiling else None},
             'html':str(html),'worker_budget':budget,'package_check':package_check,'features':[],'agent_required':False,'wall_seconds':0}
         source_logs=log_dir or (probe or {}).get('log_dir') or previous.get('input',{}).get('log_dir')

@@ -218,7 +218,7 @@ def check_html(html, output_dir):
                     if '第 2/' not in pager.inner_text():
                         raise ValueError('未翻到第二页')
                     root.get_by_role('button', name='上一页', exact=True).click()
-                filters.locator('input').first.fill('__wzb_operator_unmatched__')
+                filters.locator('input').first.fill('__hyperinsight_operator_unmatched__')
                 filters.get_by_role('button', name='搜索', exact=True).click()
                 root.get_by_text('暂无数据', exact=True).wait_for()
                 with page.expect_download() as event:

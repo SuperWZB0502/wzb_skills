@@ -1,9 +1,9 @@
 ---
-name: wzb-profiling-analysis
+name: hyper-insight
 description: 分析已导出的 Ascend、MindSpore、PyTorch Profiling，生成包含全局总览、训练并行时间轴和中文算子详情的离线 HTML。用于比较 Step 与 Stage 耗时、标注九类优化线索、查询事件证据，也可通过本机 Agent CLI 或当前 Agent 在线分析选区并归档问答。可单独分析 TEXT 算子 CSV 或兼容的 Ascend Profiling DB。
 ---
 
-# Profiling分析
+# HyperInsight
 
 统一 Python 入口完成输入识别、解析、校验和离线 HTML 拼装。Agent 执行入口并读取结果状态。页面样式、交互和默认项由技能内的模板决定。
 
