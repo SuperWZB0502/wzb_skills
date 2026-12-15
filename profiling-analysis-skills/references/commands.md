@@ -27,6 +27,19 @@ python3 -m playwright install chromium
 
 默认Grad AR模式为gradient；`--grad-ar-mode pp_allreduce`是保留的旧兼容口径，仅在用户明确要求时使用。
 
+## 辅助分析
+
+离线脚本不询问、不安装、不启动 Agent。已有统一时间轴 HTML 可用 `scripts/analysis_report.py` 更新或导入复核索引。在线问答需 Linux 和 `aiohttp`。网页认证使用 `--agent-cli web`，另需 `cryptography` 和 Codex CLI。默认可在网页填写 HTTPS 地址；`HYPERINSIGHT_ALLOWED_BASE_URLS` 可选，显式设为空值会禁用网关访问。以下 `auto` 示例仅限已授权的本机 CLI 环境。启用前确认允许向模型发送问答、相关证据及授权源码片段。详见[模式、标注格式、启动和归档](assistant.md)。
+
+```bash
+# 新采集：生成报告后自动启动本地服务
+python3 -B "$SKILL_DIR/scripts/run_analysis.py" --profiling /data/job/profiling --output-dir /data/reports/job --agent-cli auto --port 8771
+# 已有报告：直接启动，复用相同状态目录，无需重跑解析
+python3 -B "$SKILL_DIR/scripts/serve_analysis.py" /data/reports/job/report.html --state-dir /data/reports/job/.hyperinsight --agent-cli auto --background --port 8771
+```
+
+统一入口支持 `--features all` 或 `parallel`，也可配合 `--render-only`，不支持 `--validate-only`。默认端口为 8771，占用时另选空闲端口。启动失败返回非零，已生成的 HTML 仍可离线使用。
+
 ## 输出
 
 ```text
@@ -81,6 +94,8 @@ python3 "$SKILL_DIR/scripts/run_analysis.py" --features parallel --profiling /da
 同一次采集包含多次正反向时，入口可直接从首个完整 micro 建库并匹配后续序列。空参考文件表示采集未提供可关联的 Python 帧或未识别到成对的 micro。输出在 `parallel/streams/`，`stack_reference.json` 仅含直接关联的帧。报告区分直接栈、序列匹配栈与框架下发链。
 
 ## 确认通信语义后的映射
+
+无需映射的回归：`python3 scripts/check_topology.py` 覆盖三组并行度、部分采集、来源冲突、错误成员顺序、GLOBAL、无日志及动态 batch。可追加完整、未注入映射的 MindSpeed 回归输出目录，例如 `python3 scripts/check_topology.py output-A output-B`，核对事件守恒、域、Stage、micro 和总览一致性。这是完整样例的验收条件，不适用于只采单卡的报告。浏览器规则另运行 `node scripts/features/parallel/script/check_rules.cjs`。升级旧报告时使用原始采集重新运行，`--render-only` 不会重建早期 PP 拓扑。
 
 正常不提供映射；只有元数据/调用证据明确且现有规则未覆盖时使用`--domain-roles /path/to/roles.json`。示例：
 

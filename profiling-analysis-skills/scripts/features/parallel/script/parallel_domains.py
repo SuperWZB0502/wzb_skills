@@ -99,6 +99,61 @@ def _semantic_group_file(profiling, ranks):
     return lookup, source_entries, warnings
 
 
+def resolve_topology(profiling, rows, training, log_dir=None):
+    from training_log import SUMMARY_KEYS
+    summary = training['summary']
+    values = {field: summary[key] for key, field in SUMMARY_KEYS.items() if summary[key] is not None}
+    normalized = []
+    for row in rows:
+        metadata = row['metadata']
+        args = dict(metadata.get('distributed_args') or {})
+        for field in SUMMARY_KEYS.values():
+            args.pop(field, None)
+        args.update(values)
+        normalized.append(dict(row, metadata=dict(metadata, distributed_args=args)))
+    exported, _, warnings = _semantic_group_file(profiling, normalized)
+    evidence = model_evidence(profiling, log_dir)
+    if set(training['conflicts']).intersection((*CONFIG_FIELDS, 'profiling_ranks')):
+        constructed, audit = {}, {'status':'unavailable','reason':'conflicting parallel dimensions'}
+    else:
+        constructed, audit = initialization_roles(normalized, profiling, evidence)
+    candidates, memberships = defaultdict(set), defaultdict(set)
+    for row in normalized:
+        for identity, detail in row['metadata'].get('parallel_group_info', {}).items():
+            members = tuple(detail.get('global_ranks', []))
+            memberships[identity].add(members)
+            exported_group = exported.get(identity, {})
+            if exported_group.get('conflict'):
+                candidates[identity].add('unresolved')
+            for name in (exported_group.get('pg_name'), detail.get('pg_name'), detail.get('group_name'), detail.get('type')):
+                if is_global_name(name):
+                    confirmed, _ = validate_global_members(members, summary['profiling_ranks'], 'world name')
+                    candidates[identity].add('GLOBAL' if confirmed else 'unresolved')
+                elif str(name).casefold() in SEMANTIC_ROLES:
+                    candidates[identity].add(SEMANTIC_ROLES[str(name).casefold()])
+    roles = {}
+    for identity, orders in memberships.items():
+        labels = candidates[identity]
+        if len(orders) != 1 or len(labels) > 1 or 'unresolved' in labels:
+            roles[identity] = 'unresolved'
+        elif labels:
+            roles[identity] = next(iter(labels))
+        elif identity in constructed:
+            roles[identity] = constructed[identity]['domain']
+    return normalized, {'roles':roles, 'initialization':audit, 'warnings':warnings}
+
+
+def corroborated_pipeline(members, summary, operations):
+    world, pp = summary.get('profiling_ranks'), summary.get('PP')
+    if not world or not pp or pp < 2 or world % pp or len(members) != pp:
+        return False
+    stride = world // pp
+    if not 0 <= members[0] < stride or list(members) != list(range(members[0], world, stride)):
+        return False
+    return any(re.match(r'^(?:hcom|hccl)_(?:batchsendrecv|sendreceive|sendrecv|send|receive|recv)(?:_|$)',
+                        name, re.IGNORECASE) for name in operations)
+
+
 def _tp_cp_roles(data, contexts, sizes, roles, reasons):
     """Conservative Megatron coordinate + named CPU-path fallback.
 
@@ -232,8 +287,8 @@ def _source_compute_regions(domain, groups, pp_report, output_dir):
 
 
 def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
-                         output_dir: Path, cache_dir: Path = None,
-                         overrides: dict = None, log_dir=None) -> dict:
+                         output_dir: Path, cache_dir: Path | None = None,
+                         overrides: dict | None = None, log_dir=None, topology=None) -> dict:
     """Write output_dir/domains/{DP,EP,CP,TP,GLOBAL}, returning five reports.
 
     Explicit overrides map communicator id (preferred) or metadata alias to a
@@ -243,6 +298,10 @@ def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
     profiling, output_dir = Path(profiling), Path(output_dir)
     cache_dir = Path(cache_dir) if cache_dir else output_dir / 'domain_cache'
     overrides = _normal_overrides(overrides)
+    if topology is None:
+        from training_log import resolve_training
+        training = resolve_training(ranks, log_dir or profiling.parent / 'run_log')
+        ranks, topology = resolve_topology(profiling, ranks, training, log_dir)
     semantic_groups, semantic_sources, semantic_warnings = _semantic_group_file(profiling, ranks)
     source_map = {int(s['rank']): s for s in pp_report.get('sources', []) if 'rank' in s}
     stage_map = _rank_stage_map(ranks, pp_report)
@@ -254,7 +313,7 @@ def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
         sizes[domain] = next(iter(distinct)) if len(distinct) == 1 else None
         if len(distinct) > 1:
             config_warnings.append(f'{domain}并行度在不同采集卡的配置中冲突：{sorted(distinct)}；全局并行度保留未知。')
-    world_values = set()
+    world_values: set[int | None] = set()
     for row in ranks:
         value = row.get('metadata', {}).get('distributed_args', {}).get('world_size')
         try:
@@ -271,6 +330,7 @@ def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
         # Enrich an in-memory copy only; raw metadata and fingerprint caches are
         # unchanged, and the export path/JSON location remain auditable below.
         data = dict(data, metadata=dict(data.get('metadata', {})))
+        data['metadata']['distributed_args'] = row['metadata']['distributed_args']
         data['metadata']['parallel_group_info'] = {
             key: dict(detail) for key, detail in data['metadata'].get('parallel_group_info', {}).items()}
         for identity, evidence in semantic_groups.items():
@@ -279,16 +339,17 @@ def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
         cache_status[int(row['rank'])] = status
         warnings.extend(local_warnings)
         rows.append(data)
-    evidence=model_evidence(profiling,log_dir)
     meshes=mesh_evidence(profiling,log_dir)
     mesh_single_stage=bool(meshes) and single_pipeline_stage(profiling,log_dir) and not any(stage_map.values())
-    initialization,initialization_audit=initialization_roles(rows,profiling,evidence)
+    initialization_audit=topology['initialization']
+    initialization=initialization_audit.get('roles', {})
     _dump(output_dir/'domains/initialization_evidence.json',initialization_audit)
-    catalog, role_evidence = {}, defaultdict(list)
+    catalog: dict[str, dict] = {}
+    role_evidence = defaultdict(list)
     all_events = []
     runtime_sizes=defaultdict(set)
     export_ids=defaultdict(set)
-    causal_usages=defaultdict(Counter)
+    causal_usages: defaultdict[str, Counter] = defaultdict(Counter)
     pp_group_ids = {g['group_id'] for g in pp_report.get('groups', []) if g.get('kind') == 'pp'}
     pp_event_ids = {e.get('event_id', f"{e['rank']}:{e['ordinal']}") for e in pp_report.get('events', [])}
     origin = Decimal(str(pp_report.get('time_origin_us', 0)))
@@ -322,8 +383,14 @@ def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
                 if role == 'GLOBAL':
                     confirmed, reason = validate_global_members(members, sizes['GLOBAL'], reason)
                     if not confirmed: role = 'unresolved'
-            elif semantic_groups.get(group_id, {}).get('conflict'):
-                role, reason = 'unresolved', 'conflicting communication_group.json semantic pg_name'
+            elif group_id in topology['roles']:
+                role = topology['roles'][group_id]
+                reason = 'conflicting or incomplete group evidence' if role == 'unresolved' else 'verified group metadata or semantic export'
+                if group_id in initialization and role == initialization[group_id]['domain']:
+                    reason = initialization[group_id]['reason']
+                    group['domain_aliases'] = initialization[group_id].get('domain_aliases', [])
+                if role == 'GLOBAL':
+                    _, reason = validate_global_members(members, sizes['GLOBAL'], 'explicit world name')
             else:
                 # Authority order: exported/direct semantic pg_name; semantic
                 # group_name/type; only then corroborated runtime inference.

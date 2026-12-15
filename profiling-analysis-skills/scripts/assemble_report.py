@@ -14,6 +14,9 @@ import os
 from pathlib import Path
 import re
 
+OFFLINE_POLICY = ('<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; '
+                  'img-src data: blob:; object-src \'none\'; frame-src \'none\'; base-uri \'none\'; form-action \'none\'">')
+
 SECTIONS = {
     'overview': ('<!-- MSINSIGHT:rank-step-time:START -->', '<!-- MSINSIGHT:rank-step-time:END -->'),
     'parallel': ('<!-- MSINSIGHT:pp-schedule:START -->', '<!-- MSINSIGHT:pp-schedule:END -->'),
@@ -22,6 +25,16 @@ SECTIONS = {
 PAYLOAD = re.compile(r'(<script type="application/json" id="(?:rank-step-time-data|pp-schedule-data|'
                      r'parallel-presentation-data|operator-details-data)">)(.*?)(</script>)',re.S)
 WATERMARK = re.compile(r'^(?:/\* 页面水印：[^\n]*|body::after\{[^\n]*data:image/svg\+xml[^\n]*)\n',re.M)
+
+
+def with_assistant(html):
+    if OFFLINE_POLICY not in html:
+        html = html.replace('<head>', '<head>' + OFFLINE_POLICY, 1)
+    start, end = '<!-- MSINSIGHT:assistant:START -->', '<!-- MSINSIGHT:assistant:END -->'
+    if start in html:
+        html = html[:html.index(start)] + html[html.index(end) + len(end):]
+    template = Path(__file__).parent / 'features/parallel/script/analysis_dock.html'
+    return html.replace('<body>', '<body>' + start + template.read_text(encoding='utf-8') + end, 1)
 
 
 def portable_section(section, aliases):
@@ -80,7 +93,8 @@ def assemble(feature_pages, html, aliases=None):
             raise ValueError(f'{name}功能段标记顺序错误')
         section = text[a:b + len(end)]
         for token in ('__DATA__', '__SUMMARY__', '__DETAILS__', '__DETAIL_UI__', '__COLUMN_UI__', '__LAYER_DATA__', '__INTERACTION_UI__',
-                      '__MINDSTUDIO_MARKERS__', '__OPERATOR_PAYLOAD__', '__OPERATOR_SCRIPT__'):
+                      '__MINDSTUDIO_MARKERS__', '__OPERATOR_PAYLOAD__', '__OPERATOR_SCRIPT__',
+                      '__ASSISTANT_UI__', '__ASSISTANT_CHAT__'):
             if token in section:
                 raise ValueError(f'{name}功能模板尚未完成注入：{token}')
         blocks.append(portable_section(section,aliases or {}))
@@ -90,6 +104,7 @@ def assemble(feature_pages, html, aliases=None):
                '<meta name="viewport" content="width=device-width,initial-scale=1">'
                f'<title>{title}</title><style>body{{margin:0;background:#f5f7fa}}</style>'
                '</head><body>' + '\n'.join(blocks) + '</body></html>')
+    content = with_assistant(content)
     html = Path(html).expanduser().resolve()
     html.parent.mkdir(parents=True, exist_ok=True)
     temp = html.with_name('.' + html.name + f'.{os.getpid()}.tmp')

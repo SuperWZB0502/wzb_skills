@@ -27,7 +27,7 @@ from trace_records import iter_trace as iter_events
 
 FEATURE_DIR=Path(__file__).absolute().parents[1]
 ROOT=FEATURE_DIR.parent
-VERSION=6
+VERSION=7
 START='<!-- MSINSIGHT:pp-schedule:START -->'
 END='<!-- MSINSIGHT:pp-schedule:END -->'
 PLACEHOLDER='<!-- MSINSIGHT_FEATURES_END -->'
@@ -138,7 +138,8 @@ def read_rank(rank,source,cache_path,refresh=False,observer=None):
     records=[]
     for event in candidates:
         if processes.get(event['pid'],'').casefold() not in COMM_PROCESSES:continue
-        lane=threads.get((event['pid'],event['tid']),'');match=GROUP_LANE.fullmatch(lane)
+        lane=threads.get((event['pid'],event['tid']),'')
+        match=GROUP_LANE.fullmatch(lane)
         if not match:continue
         begin=decimal(event.pop('ts'),f'rank {rank} {event["name"]} ts')
         duration=decimal(event.pop('dur'),f'rank {rank} {event["name"]} dur')
@@ -147,9 +148,7 @@ def read_rank(rank,source,cache_path,refresh=False,observer=None):
                       'absolute_start_us':str(begin),'duration_us':str(duration),
                       'step':next(iter(matching_steps)) if len(matching_steps)==1 else 'unassigned'})
         records.append(event)
-    pp_groups={identity for identity,detail in metadata.get('parallel_group_info',{}).items()
-               if pp_order([int(r) for r in detail.get('global_ranks',[])],metadata,detail)[0] is not None}
-    enrichment=collector.finish(steps,pp_groups)
+    enrichment=collector.finish(steps,set(metadata.get('parallel_group_info',{})))
     result={'enrichment':enrichment,'version':VERSION,'rank':rank,'fingerprint':signature,'metadata':metadata,
             'steps':steps,'events':records,'contexts':contexts,'trace_bounds':{'start_us':str(trace_begin or 0),'end_us':str(trace_end or 1)},'trace_event_count':count,'warnings':warnings}
     # Normalize Decimal args before using the same structure for cold and cached runs.
@@ -163,15 +162,7 @@ def pp_order(members,metadata,details):
     if any(is_global_name(details.get(k,'')) for k in ('pg_name','type','group_name')):return None,None
     label=str(details.get('pg_name',details.get('type',details.get('group_name','')))).lower()
     if re.match(r'^(pp|pipeline)(?:$|[_ -])',label):return list(members),'显式PP元数据成员顺序'
-    config=metadata.get('distributed_args',{})
-    try:world=int(config['world_size']);pp=int(config['pipeline_model_parallel_size'])
-    except (KeyError,ValueError,TypeError):return None,None
-    if pp<=1 or world<=0 or world%pp or len(members)!=pp:return None,None
-    stride=world//pp
-    if len(set(members))!=pp:return None,None
-    first=min(members)
-    if first>=stride or sorted(members)!=list(range(first,world,stride)):return None,None
-    return sorted(members),f'distributed_args + PP rank步长{stride}'
+    return None,None
 
 
 def group_catalog(ranks):
@@ -349,20 +340,30 @@ def main(argv=None):
             print(f'  {"缓存" if hit else "扫描完成"}，通信事件{len(row["events"])}',file=sys.stderr,flush=True)
         if not ranks:raise ValueError('没有可解析的时间轴数据。')
         sources={row['rank']:sources[row['rank']] for row in ranks}
+        from training_log import resolve_training
+        from parallel_domains import resolve_topology, corroborated_pipeline
+        for row in ranks:
+            row['metadata_path']=str(sources[row['rank']]['metadata'])
+        training=resolve_training(ranks,args.log_dir or profiling.parent/'run_log')
+        ranks,topology=resolve_topology(profiling,ranks,training,args.log_dir)
         catalog=group_catalog(ranks)
-        # Explicit exported pg_name/mappings can identify PP even without the
-        # default rank-stride configuration. Never drop those events upstream.
-        from parallel_domains import _semantic_group_file
-        from domain_trace import SEMANTIC_ROLES
-        semantic_groups,_,_= _semantic_group_file(profiling,ranks)
+        operations={}
+        for row in ranks:
+            for event in row['events']:
+                operations.setdefault(event['group_id'],set()).add(event['name'])
         supplied_roles=json.loads(args.domain_roles.read_text(encoding='utf-8')) if args.domain_roles else {}
         supplied_roles=supplied_roles.get('communication_group_roles',supplied_roles) if isinstance(supplied_roles,dict) else {}
         for group in catalog:
             if group.get('membership_conflict'):continue
-            semantic=semantic_groups.get(group['group_id'],{})
-            role=supplied_roles.get(group['group_id']) or next((supplied_roles[x] for x in group['aliases'] if x in supplied_roles),None) or (SEMANTIC_ROLES.get(str(semantic.get('pg_name','')).casefold()) if not semantic.get('conflict') else None)
-            if role=='PP':group.update(kind='pp',order_evidence='explicit group-domain mapping/exported pg_name; metadata member order')
-            elif (role or semantic.get('conflict')) and group['kind']=='pp':group['kind']='other'
+            role=supplied_roles.get(group['group_id']) or next((supplied_roles[alias] for alias in group['aliases'] if alias in supplied_roles),None) or topology['roles'].get(group['group_id'])
+            if role=='PP' and group['members']:
+                group.update(kind='pp',order_evidence='verified PP communicator; metadata member order')
+            elif role:
+                group['kind']='other'
+            elif (topology['initialization']['status'] != 'verified' and not training['conflicts']
+                  and not group['unexpected_ranks'] and corroborated_pipeline(group['members'],training['summary'],operations[group['group_id']])):
+                group.update(kind='pp', order_evidence='PP degrees, ordered rank coordinates and point-to-point trace')
+                topology['roles'][group['group_id']]='PP'
         dump_json(args.output_dir/'group_catalog.json',catalog)
         if args.list_groups:
             print(json.dumps(catalog,ensure_ascii=False,indent=2));return 0
@@ -371,7 +372,8 @@ def main(argv=None):
         report['warnings'].extend(warning for rank in ranks for warning in rank.get('warnings',[]))
         report['warnings'].extend(group['order_evidence'] for group in catalog if group.get('membership_conflict'))
         from timeline_training import micro_configuration
-        report['micro_configuration']=micro_configuration(profiling,ranks,args.log_dir)
+        report['training_configuration']=training
+        report['micro_configuration']=micro_configuration(profiling,ranks,args.log_dir,training)
         report['model_log_dir']=str(args.log_dir or profiling.parent/'run_log')
         enrich_report(report,ranks)
         enrich_micro_flows(report,ranks)
@@ -391,7 +393,7 @@ def main(argv=None):
             roles=json.loads(args.domain_roles.read_text(encoding='utf-8')) if args.domain_roles else None
             if roles is not None and not isinstance(roles,dict):raise ValueError('--domain-roles需要JSON对象，键为完整通信组标识')
             domain_reports=build_domain_reports(profiling,ranks,report,args.output_dir,
-                cache_dir=args.output_dir/'domain_cache',overrides=roles,log_dir=args.log_dir)
+                cache_dir=args.output_dir/'domain_cache',overrides=roles,log_dir=args.log_dir,topology=topology)
             pp_output=args.output_dir/'domains/PP'
             dump_json(pp_output/'report.json',report)
             dump_json(pp_output/'group_catalog.json',report['groups'])
@@ -411,7 +413,7 @@ def main(argv=None):
                     from hyperparallel_domains import mesh_evidence
                     if mesh_evidence(profiling,args.log_dir):
                         domain_reports=build_domain_reports(profiling,ranks,report,args.output_dir,
-                            cache_dir=args.output_dir/'domain_cache',overrides=roles,log_dir=args.log_dir)
+                            cache_dir=args.output_dir/'domain_cache',overrides=roles,log_dir=args.log_dir,topology=topology)
                         report['rank_stages']={str(k):v for payload in domain_reports.values() for k,v in payload.get('rank_stages',{}).items()}
                 from phase_markers import collect_phase_markers
                 markers=collect_phase_markers(report,streams,args.output_dir)

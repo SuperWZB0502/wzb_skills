@@ -8,6 +8,10 @@
 
 配置优先取真实元数据及Megatron训练日志。MBN=GBS/(DP×MBS)，非整数、配置冲突或batch rampup不强行推断。EP不作为world_size的额外乘数；实际采集卡数与总配置卡数分别显示。
 
+总览和时间线共用 `resolve_training`。按实际 rank 和 worker 0 取训练参数，并识别带初始化记录的 DeviceMesh 日志。字段冲突保留未知，world_size 不等于 TP×CP×DP×PP 时停用坐标推断，不改写原文件。`resolve_topology` 在 PP、Stage、micro 划分之前核验组身份。数字别名需要与初始化序列及有序成员吻合；没有完整初始化指纹时，PP 的备用判断同时要求并行配置、有序成员和点对点操作。成员相同不等于通信域相同。
+
+总览 `communication_breakdown.json` 的 `domain` 保留真实域，`category` 用于汇总，`purpose` 单列梯度同步用途。GLOBAL 和扩展域可汇总为其他通信，不视为未识别。两图比较用完整组 ID 及 `domain`，不用图例或用途。传输必须有可配对证据才关联跨卡计算，不能用 micro 顺序补画缺失的边。
+
 ## 时间与总览
 
 内部JSON以微秒保存原始精度。TEXT step_trace_time.csv按其已确认格式读取微秒；旧兼容统计CSV可能使用毫秒，不能混用。页面显示默认秒、两位小数，CSV随相应模式/单位导出。

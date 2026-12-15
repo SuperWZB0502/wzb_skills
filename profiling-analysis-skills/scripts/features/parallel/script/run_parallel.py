@@ -17,6 +17,22 @@ def capabilities(out,probe,communication_only,validation):
        'domain_semantics':{'status':'partial' if unknown['events'] else 'complete','reason':f'{len(unknown["events"])}个事件保留未确认域','needs_agent':bool(unknown['events']),'action':'读取domains/unresolved/communication_events.csv与组证据；有依据时提供--domain-roles，不按组大小猜测。'},
        'pp_topology':{'status':'complete' if pp['groups'] else 'not_applicable','reason':'PP组按元数据确认；缺少PP不会阻止其他域与设备流。'},
        'micro_numbering':{'status':'complete' if pp.get('compute_regions') else 'partial','reason':str(pp.get('enrichment_warnings') or ['没有可验证的编号micro记录'])}}
+    training=pp.get('training_configuration', {})
+    dimensions=training.get('summary', {})
+    absent=[key for key in ('profiling_ranks','PP','DP','CP','EP','TP','MBN') if not dimensions.get(key)]
+    stage_map=pp.get('rank_stages',{})
+    issues=list(training.get('warnings',[]))
+    if absent:issues.append('配置缺失：'+', '.join(absent)+'；请核对同次采集的 run_log 或 --log-dir。')
+    if (dimensions.get('PP') or 0)>1 and any(stage_map.get(str(row['rank'])) is None for row in pp['sources']):
+        issues.append('PP>1 但部分 Stage 未确认，多卡规则可能漏检；请核对通信组成员与顺序。')
+    if dimensions.get('MBN') and not any(region.get('micro') is not None for region in pp.get('compute_regions',[])):
+        issues.append('已知 MBN 但没有可验证的 micro 编号，请检查前反向标记。')
+    if unknown['events']:issues.append(f"{len(unknown['events'])} 个通信事件尚未确认域，不能据此排除负载不均。")
+    flows=pp.get('flow_stats',{})
+    incomplete=flows.get('micro_flows',0)-flows.get('complete_micro_flows',0)
+    if incomplete:
+        issues.append(f'{incomplete} 条 micro 流未闭合；缺少可核验的阶段或传输配对，不补画跨卡连线。')
+    c['analysis_quality']={'status':'partial' if issues else 'complete','reason':'；'.join(issues) or '训练参数、通信域和时间线基础证据齐全。'}
     if not pp['groups']:
         dimensions=set()
         for source in pp['sources']:
@@ -25,6 +41,7 @@ def capabilities(out,probe,communication_only,validation):
                 dimensions.add(metadata.get('distributed_args',{}).get('pipeline_model_parallel_size'))
             except (OSError,ValueError):
                 continue
+        if training:dimensions={training['summary']['PP']}
         c['pp_topology']={'status':'not_applicable' if dimensions=={1} else 'partial','reason':'PP=1时不需要跨卡PP组；其他情况下无PP证据则保留未知，继续处理其他域。'}
     missing={g['group_id']:g.get('missing_ranks',[]) for g in pp['groups'] if g.get('missing_ranks')}
     if missing:c['pp_sampling']={'status':'partial','reason':str(missing),'action':'需要完整跨stage记录时补充缺少rank的采集。'}
