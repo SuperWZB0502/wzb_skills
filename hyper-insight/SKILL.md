@@ -9,6 +9,8 @@ description: 分析已导出的 Ascend、MindSpore、PyTorch Profiling，生成�
 
 ## 分析模式
 
+首次分析一份新采集时，若本轮尚未明确选择，Agent 必须先问：“本次是否开启 AI 分析？可选仅离线报告、当前对话 AI 复核、网页 AI 问答。”不得用默认模式跳过询问。用户未答复时可继续本地离线解析，不得启动服务、发送数据或调用其他模型。用户明确选择后不重复询问；同一报告重新渲染或校验无需重问。无人值守 CLI 不阻塞等待输入。网页接入另行确认后端、可发送的选区和数据范围。授权读取训练文件不等于授权向模型发送它们。
+
 用户明确要求在 Windows 网页使用本机 Agent 时，优先使用 `py -3 "$SKILL_DIR/scripts/serve_analysis.py" report.html --agent-cli local --open`，可同时传入多份可信时间轴报告。生成时用 `launch_offline.py` 加 `--agent-cli local`。先检查 Python、aiohttp 和 psutil，缺失时说明依赖。自动检测已安装的 Codex 桌面组件与 Claude Code，无需 Linux 预检或另配网关。由用户在网页选择可用模型、强度及工作目录。连接测试与真实问答可能调用外部模型并产生费用，注意数据授权。
 
 默认离线生成报告。用户要求“使用本机 Agent”“当前 Agent 复核”或直接提问时，在当前对话中分析获准读取的报告，沿用当前 Agent，不运行安装预检、不另启服务、不另配模型。Windows、macOS 和 Linux 的本地对话均可采用此路径。仅在用户希望网页直接收发问答时确认接入方式及数据发送范围。
@@ -51,7 +53,9 @@ python3 "$SKILL_DIR/scripts/run_analysis.py" \
 
 ## 交付
 
-读取输出根目录的 `workflow.json` 和 `summary.md`。交付根目录的 `report.html` 和实际限制。拼装入口会清理本机输入、日志和输出路径。保留工作流和分析文件用于复现。
+HyperParallel 和 XY-Train 使用同一入口，默认 `--framework auto`。检查 `run_evidence.json` 的框架信号、`evidence.json` 字段来源、`review_queue.json` 和两个视图。弱证据走通用流程，可在用户确认后用 `--framework hyper-parallel` 或 `--framework xy-train`；有强冲突先核查数据，不强行覆盖。交付时分列 **Profiling 直接证据、依赖外部文件的结论、仍不能确定**。补证前确认范围，用 `--launch-script` 指定启动脚本、`--training-source` 逐个指定模型源码，`--log-dir` 指向同次训练日志。训练配置仅从启动脚本引用中静态解析，不单独向用户索取。禁止执行训练源码或通过文件名猜配置。共享组成员不等于逐事件用途；明确区分框架标记和设备执行时间。见[架构设计](references/dual-framework-design.md)及[命令](references/commands.md)。
+
+生成和重绘自动验收。先读当前 `workflow.json`，仅交付本次成功拼装的 HTML，按 `offline_checks.json` 的 `notes`、`actions` 与 `summary.md` 说明证据和限制，不能把旧文件存在当作本次成功。复验已有可信目录用 `python3 "$SKILL_DIR/scripts/offline_checks.py" "$OUT"`，不需要 Agent 重算、联网或重新训练。`partial` 不等于失败，也不自动发起 AI 复核。见[复验规则](references/commands.md#离线验收)。
 
 离线解析默认查找与 `profiling/` 同级的 `run_log/`，也可显式指定 `--log-dir`。先按默认规则自动识别，勿预填实验参数、通信组或优化框。核对 `consistency_warnings`、`parallel/workflow.json` 的 `capabilities.analysis_quality` 及 `parallel/domains/initialization_evidence.json`。区分已编号的 micro、完整跨卡连线和规则候选；证据不足不能解释为不存在问题。只有规则无法定域且用户需要进一步调查时，再核对源码和日志。
 

@@ -70,6 +70,7 @@ function renderSubject(target,subject,hover=false){target.replaceChildren();if(h
    target.append(detailElement('p','CPU 框架区间 '+time(subject.framework_start_us)+' 至 '+time(subject.framework_end_us),'detail-note'));
   }
  }
+ else if(isRegion&&subject.display_basis)target.append(detailElement('p',subject.display_basis,'detail-note'));
  else if(isRegion&&subject.basis&&!hover)target.append(detailElement('p',subject.basis,'detail-note'));
  if(!subject&&!hover)target.append(detailElement('p','单击算子或计算标注查看详情；框选可复制Stage/Rank与时间区间。','detail-note'));
 }

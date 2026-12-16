@@ -11,8 +11,8 @@ import json
 from pathlib import Path
 import re
 
-CHECKPOINT_BACKWARD = re.compile(r'(?:tensor_parallel/random|utils/checkpoint)\.py\(\d+\):backward$')
-REPLAY_FORWARD = re.compile(r'(?:transformer_block|transformer_layer)\.py\(\d+\):custom_forward$')
+CHECKPOINT_BACKWARD = re.compile(r'(?:tensor_parallel/random|utils/checkpoint)\.py\(\d+\):\s*backward$')
+REPLAY_FORWARD = re.compile(r'(?:transformer_block|transformer_layer)\.py\(\d+\):\s*custom_forward$')
 ADAM = re.compile('adam', re.I)
 
 
@@ -29,6 +29,10 @@ def annotate_layer_numbers(markers, report, evidence=None):
         total=layers[stage] if isinstance(layers,list) and isinstance(stage,int) and stage<len(layers) else None
         proven=valid and isinstance(expected,int) and expected>0 and len(records)==expected and (total is None or expected<=total)
         for index,replay in enumerate(sorted(records,key=lambda value:D(value['display_start_us']))):
+            actual=replay['framework_replays'][0].get('recorded_layer')
+            if actual is not None:
+                replay.update(global_layer_number=actual,layer_number=actual,label=f'L{actual}r',layer_number_basis='重执行区间内唯一的显式全局层标记')
+                continue
             number=expected-index if proven else None
             replay.update(layer_number=number,label=f'L{number}r' if number is not None else 'L?r',
                           layer_number_basis='block重算前K个本地层；完整K段证据按设备显示时间逆序编号' if proven else '层号证据不足，不按不完整片段补造')
@@ -47,9 +51,39 @@ def _read_index(path):
         if enabled: gc.enable()
 
 
-def collect_phase_markers(pp_report, streams, output_dir):
+def annotated_replays(marks, backward, origin):
+    hooks=[mark for mark in marks if mark['name'].endswith(': unpack_hook')]
+    layers=[mark for mark in marks if re.search(r'(?:^|\.)layer\.\d+$',mark['name']) and '.teacher.' not in mark['name']]
+    for mark in marks:
+        explicit=re.search(r'(?:^|\.)R\.micro\.(\d+)$',mark['name'])
+        if explicit:
+            begin,end=D(mark['begin']),D(mark['end'])
+            parents=[region for region in backward.values() if region['micro']==int(explicit[1]) and D(region['framework_start_us'])<=begin-origin<end-origin<=D(region['framework_end_us'])]
+            scopes=[layer for layer in layers if layer['tid']==mark['tid'] and layer['pid']==mark['pid'] and D(layer['begin'])<=begin<end<=D(layer['end'])]
+            if len(parents)==len(scopes)==1:
+                layer=scopes[0]
+                yield dict(mark,start_us=str(begin-origin),end_us=str(end-origin),parent_region_id=parents[0]['region_id'],
+                           recorded_layer=int(layer['name'].split('.')[-1]),checkpoint_parent=dict(layer,start_us=str(D(layer['begin'])-origin),end_us=str(D(layer['end'])-origin)))
+            continue
+        if not mark['name'].endswith(': recompute_fn'):
+            continue
+        begin,end=D(mark['begin']),D(mark['end'])
+        enclosing=[hook for hook in hooks if hook['tid']==mark['tid'] and hook['pid']==mark['pid'] and D(hook['begin'])<=begin<end<=D(hook['end'])]
+        parents=[region for region in backward.values() if D(region['framework_start_us'])<=begin-origin<end-origin<=D(region['framework_end_us'])]
+        if len(enclosing)!=1 or len(parents)!=1:
+            continue
+        hook=enclosing[0]
+        indices={int(layer['name'].split('.')[-1]) for layer in layers if layer['tid']==mark['tid'] and begin<=D(layer['begin'])<D(layer['end'])<=end}
+        yield dict(mark,start_us=str(begin-origin),end_us=str(end-origin),parent_region_id=parents[0]['region_id'],
+                   recorded_layer=next(iter(indices)) if len(indices)==1 else None,
+                   checkpoint_parent=dict(hook,start_us=str(D(hook['begin'])-origin),end_us=str(D(hook['end'])-origin)))
+
+
+def collect_phase_markers(pp_report, streams, output_dir, ranks=None):
+    from pp_flow import align_micro_windows, device_windows, enrich_micro_flows, scheduler_witnesses
     output_dir = Path(output_dir)
     markers, recompute, sources = [], [], []
+    windows = {}
     by_rank = defaultdict(list)
     for region in pp_report['compute_regions']:
         if str(region['step']) in pp_report['steps']:
@@ -68,6 +102,8 @@ def collect_phase_markers(pp_report, streams, output_dir):
         if derived['fingerprint'] != source['fingerprint'] or derived['time_origin_us'] != pp_report['time_origin_us']:
             raise ValueError(f'Rank {rank}: phase marker cache does not match current profiling')
         data = derived['data']
+        scheduler_witnesses(pp_report,rank,data)
+        windows.update(device_windows(regions, data))
         # CPU optimizer.step and asynchronous Adam device execution have different times.
         adam_by_step = defaultdict(list)
         for event in data['events']:
@@ -131,6 +167,32 @@ def collect_phase_markers(pp_report, streams, output_dir):
                     'checkpoint_parent': {'ordinal': checkpoint[0], 'name': names[checkpoint[3]],
                         'start_us': raw_time(checkpoint[1]), 'end_us': raw_time(checkpoint[2])},
                     'parent_region_id': backward[str(phase[0][0])]['region_id']}
+        rank_cache=output_dir/f'cache/rank_{rank}.json'
+        marks=json.loads(rank_cache.read_text(encoding='utf-8'))['enrichment'].get('training_marks',[]) if rank_cache.exists() else []
+        origin=D(pp_report['time_origin_us'])
+        for host in annotated_replays(marks,backward,origin):
+            host_replays[str(host['ordinal'])]=host
+        for step,bounds in pp_report['steps'].items():
+            if adam_by_step.get(str(step)):
+                continue
+            candidates=[mark for mark in marks if mark['name'].startswith('Optimizer.step#') and D(bounds['start_us'])<=D(mark['begin'])-origin<D(mark['end'])-origin<=D(bounds['end_us'])]
+            if not candidates:
+                candidates=[mark for mark in marks if re.search(r'(?:^|\.)optimizer$',mark['name']) and D(bounds['start_us'])<=D(mark['begin'])-origin<D(mark['end'])-origin<=D(bounds['end_us'])]
+            if len(candidates)!=1:
+                continue
+            marker=candidates[0]
+            start,end=D(marker['begin'])-origin,D(marker['end'])-origin
+            launches = data.get('launches', {})
+            updates = [event for event in data['events'] if event['kind']=='compute' and str(event['step'])==str(step)
+                       and marker['ordinal'] in launches.get(event['event_id'], {}).get('scope_ordinals', [])]
+            left = min((D(event['start_us']) for event in updates), default=start)
+            right = max((D(event['end_us']) for event in updates), default=end)
+            markers.append(dict(region_id=f'opt:{rank}:{step}:framework',rank=rank,stage=streams['rank_info'][str(rank)].get('stage'),
+                step=step,phase='opt',label='opt' if updates else 'opt (CPU)',start_us=str(start),end_us=str(end),duration_us=str(end-start),
+                display_start_us=str(left),display_end_us=str(right),source_name=marker['name'],source_ordinal=marker['ordinal'],
+                display_basis='优化器作用域内下发的设备计算首尾' if updates else '仅框架区间',
+                source_pid=marker['pid'],source_tid=marker['tid'],event_ids=[],kernel_count=0,kernel_duration_us='0',
+                evidence_level='framework_optimizer',basis='显式 Optimizer.step 框架区间，非异步设备执行包络'))
         verified = defaultdict(list)
         witnesses = data['witnesses']
         for event in data['events'] if host_replays else ():
@@ -140,7 +202,9 @@ def collect_phase_markers(pp_report, streams, output_dir):
             parents = [witnesses[str(ordinal)] for ordinal in proof['python_ordinals']]
             phases = [backward[str(n['ordinal'])] for n in parents if str(n['ordinal']) in backward]
             matches = [host_replays[str(n['ordinal'])] for n in parents if str(n['ordinal']) in host_replays]
-            if len(phases) == 1 and len(matches) == 1 and matches[0]['parent_region_id'] == phases[0]['region_id']:
+            if len(matches)==1 and matches[0]['name'].endswith(': recompute_fn') and not phases:
+                verified[str(matches[0]['ordinal'])].append(event)
+            elif len(phases) == 1 and len(matches) == 1 and matches[0]['parent_region_id'] == phases[0]['region_id']:
                 verified[str(matches[0]['ordinal'])].append(event)
         region_map = {r['region_id']: r for r in regions}
         layer_numbers = Counter()
@@ -149,23 +213,31 @@ def collect_phase_markers(pp_report, streams, output_dir):
             events = verified.get(ordinal, [])
             start = min(D(e['start_us']) for e in events) if events else D(host['start_us'])
             end = max(D(e['end_us']) for e in events) if events else D(host['end_us'])
-            left, right = max(start, D(region['display_start_us'])), min(end, D(region['display_end_us']))
             layer_numbers[region['region_id']] += 1
             recompute.append({'region_id': f'recompute:{region["region_id"]}:{ordinal}',
                 'parent_region_id': region['region_id'], 'rank': rank, 'stage': region['stage'],
                 'step': region['step'], 'micro': region['micro'], 'phase': 'r', 'label': str(region['micro'])+'r',
                 'layer_replay_index': layer_numbers[region['region_id']],
                 'start_us': str(start), 'end_us': str(end), 'duration_us': str(end-start),
-                'display_start_us': str(left), 'display_end_us': str(right), 'displayable': right>left,
                 'kernel_count': len(events), 'kernel_duration_us': str(sum((D(e['duration_us']) for e in events), D(0))),
                 'evidence_level': 'device_flow' if events else 'framework_nested',
                 'framework_replay_count': 1, 'framework_replays': [host],
                 'event_ids': [e['event_id'] for e in events], 'source_python_events': [host],
                 'basis': ('同一checkpoint层重执行经因果flow关联的设备计算包络' if events else
-                          '同一线程backward_step → checkpoint backward → custom_forward包含关系；缺少设备关联，保留框架时间')+
+                          '唯一反向阶段内 checkpoint 重执行；缺少设备关联，保留框架时间')+
                          '；按层独立分段并与父b显示区间取交集，不跨层填平间隔'})
         sources.append({'rank': rank, 'trace': source['trace'], 'fingerprint': source['fingerprint'],
                         'raw_index_version': raw['version'], 'association_version': derived['version']})
+    if ranks is not None and any(event.get('scheduler_call') for event in pp_report['events']):
+        enrich_micro_flows(pp_report, ranks)
+    align_micro_windows(pp_report, windows)
+    parent_map = {region['region_id']: region for region in pp_report['compute_regions']}
+    for replay in recompute:
+        parent = parent_map[replay['parent_region_id']]
+        left = max(D(replay['start_us']), D(parent['display_start_us']))
+        right = min(D(replay['end_us']), D(parent['display_end_us']))
+        replay.update(display_start_us=str(left), display_end_us=str(max(left, right)),
+                      displayable=parent.get('displayable', True) and right > left)
     parents = {r['parent_region_id'] for r in recompute}
     proven = {r['parent_region_id'] for r in recompute if r['kernel_count']}
     by_rank = Counter()
@@ -179,7 +251,7 @@ def collect_phase_markers(pp_report, streams, output_dir):
                         'framework_only_micro_count': len(parents-proven),
                         'framework_only_segment_count': sum(not r['kernel_count'] for r in recompute),
                         'proven_recompute_kernels': sum(r['kernel_count'] for r in recompute)},
-              'notes': ['opt为实际Adam设备算子的首尾包络，不使用CPU optimizer.step定位。',
+              'notes': ['opt 优先使用 Adam 设备算子；仅有 Optimizer.step 时单独标为框架区间。',
                         'r按checkpoint层重执行独立分段；缺少flow的段标明框架证据，未确认部分不按配置补画。']}
     annotate_layer_numbers(result,pp_report)
     (output_dir/'phase_markers.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
@@ -196,6 +268,12 @@ def refresh_annotations(output_dir):
     if report['time_origin_us']!=pp['time_origin_us'] or report['profiling_path']!=pp['profiling_path']:
         raise ValueError('Unified report and parsed streams belong to different inputs')
     markers=collect_phase_markers(pp,streams,out)
+    updated = {region['region_id']: region for region in pp['compute_regions']}
+    for region in report['compute_regions']:
+        region.update({key:value for key,value in updated[region['region_id']].items() if key!='segments'})
+    write_json(out/'report.json',pp)
+    write_json(out/'domains/PP/report.json',pp)
+    write_json(out/'compute_regions.json',pp['compute_regions'])
     report.update(optimizer_regions=markers['optimizer_regions'],recompute_regions=markers['recompute_regions'],
                   phase_marker_stats=markers['stats'],color_config=color_config())
     report['stats']['phase_markers']=markers['stats']
@@ -203,6 +281,8 @@ def refresh_annotations(output_dir):
     write_json(out/'unified_report.json',report)
     summary=load_json(out/'unified_summary.json');summary.update(stats=report['stats'],notes=report['notes'])
     write_json(out/'unified_summary.json',summary)
+    from refresh_domains import record_state
+    record_state(out)
     return markers['stats']
 
 

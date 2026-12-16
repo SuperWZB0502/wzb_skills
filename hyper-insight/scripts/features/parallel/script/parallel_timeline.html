@@ -23,10 +23,38 @@
 .pps .picker-field{display:flex;align-items:center;gap:6px;min-width:0}.pps .picker-caption{font-size:12px;color:var(--muted);white-space:nowrap}
 
 .pps [data-pp=operator-tooltip].operator-tooltip{max-width:min(1450px,calc(100vw - 24px));white-space:normal;overflow:hidden}
+.pps .rank-groups{position:fixed;z-index:2147483002;box-sizing:border-box;background:white;color:var(--ink);border:1px solid #cbd8e1;border-radius:8px;box-shadow:0 5px 22px #17253821;max-width:calc(100vw - 20px);max-height:min(65vh,520px);overflow:auto;overscroll-behavior:contain;font-size:13px}
+.pps .rank-groups header{display:flex;align-items:center;justify-content:space-between;padding:6px 12px;font-weight:650;gap:14px}
+.pps .rank-groups table{width:auto;min-width:0;border-collapse:collapse;table-layout:auto;font-size:13px}
+.pps .rank-groups :is(th,td){text-align:left;padding:6px 12px;white-space:normal;overflow-wrap:anywhere;max-width:190px;line-height:1.45;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+.pps .rank-groups th{background:#f4f7fa;color:#52677a;white-space:nowrap;position:sticky;top:0}
+.pps .rank-groups tbody tr:hover{background:#eef8f6}
+.pps .rank-groups tbody tr:has(input:checked){background:#e1f4f0}
+.pps .rank-groups :is(th,td):first-child{width:48px;text-align:center;padding-inline:6px}
+.pps .rank-groups input[type=checkbox]{width:16px;height:16px;margin:0;vertical-align:middle;accent-color:var(--accent);cursor:pointer}
+.pps .rank-groups button{background:none;color:#076f65;border:0;padding:3px 0;font:inherit;font-weight:650;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.pps .rank-groups button:is(:hover,:focus-visible){text-decoration:underline}
+.pps .rank-groups header button{display:grid;place-items:center;width:24px;height:24px}
+.pps .rank-groups td:nth-child(4){font-family:monospace;color:#506479}
+.pps .rank-groups td:last-child{max-width:180px}
+@media(max-width:600px){.pps .rank-groups :is(th,td){padding:5px 4px;font-size:12px}.pps .rank-groups :is(th,td):first-child{width:36px}.pps .rank-groups table{width:100%;table-layout:fixed}}
 
 .pps .toolbar-actions{display:flex;align-items:center;gap:10px;flex-shrink:0;margin-left:auto}.pps .filter-toolbar .toolbar-actions button{margin:0;align-self:center;padding:7px 10px}.pps .info-table,.pps .info-table[data-io],.pps .operator-tooltip .info-table,.pps .operator-tooltip .info-table[data-io]{width:max-content;min-width:0;max-width:none;table-layout:auto;white-space:nowrap}.pps .info-table th,.pps .info-table td{white-space:nowrap;overflow-wrap:normal;word-break:normal}.pps .info-table th{vertical-align:middle}.pps .info-table td:first-child{font-size:12px;font-weight:400}.pps .operator-tooltip .info-table th,.pps .operator-tooltip .info-table td,.pps .operator-tooltip .info-table[data-io] th,.pps .operator-tooltip .info-table[data-io] td{white-space:nowrap;min-width:62px;font-size:12px;padding:7px 10px;overflow-wrap:normal;word-break:normal}.pps .rank-list{display:inline-block;max-width:76px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}.pps [data-pp=operator-tooltip].operator-tooltip{pointer-events:none;max-width:min(1450px,calc(100vw - 24px))}.pps .operator-tooltip .detail-table-scroll{max-width:100%;overflow-x:auto}
 
-.pps [data-pp=group-label]{overflow:hidden;text-overflow:ellipsis}.pps .blank-domain-row{white-space:nowrap}
+.pps .domain-stat [data-pp=group-label]{white-space:normal;overflow-wrap:anywhere;font-size:16px;line-height:1.4}
+.pps .blank-domain-row{white-space:nowrap}
+@media(max-width:1300px){
+ .pps .stats{grid-template-columns:repeat(7,minmax(0,1fr)) minmax(116px,1.4fr)}
+ .pps .domain-stat{grid-column:1/-1}
+}
+@media(max-width:900px){
+ .pps .stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+ .pps .stat{padding:7px 8px}
+ .pps .stat>span{white-space:normal;overflow-wrap:anywhere}
+ .pps .stat strong{font-size:17px;overflow-wrap:anywhere}
+ .pps .filter-toolbar .toolbar-actions{margin-left:0}
+ .pps .filter-hint-anchor{display:none}
+}
 .pps .table-scroll table th,.pps .table-scroll table td{text-align:left}
 .pps .table-scroll table th{background:#f8fafb;color:var(--ink);font-size:14px;font-weight:650;cursor:pointer;padding:0}
 .pps .table-scroll table th:hover,.pps .table-scroll table th[aria-sort=ascending],.pps .table-scroll table th[aria-sort=descending]{background:var(--cell-hover)}
@@ -192,6 +220,7 @@
  <div class="pager"><label>每页 <select data-pp="page-size" aria-label="每页条数"><option value="10">10</option><option value="30">30</option><option value="50">50</option></select> 条</label><button data-pp="previous">上一页</button><span data-pp="page-label"></span><button data-pp="next">下一页</button></div>
 </div>
 <div class="operator-tooltip" data-pp="operator-tooltip" role="tooltip" hidden></div>
+<div class="rank-groups" data-pp="rank-groups" role="dialog" aria-label="通信组成员" hidden></div>
 <div data-pp="flag-menu" aria-label="时间轴标记操作" hidden><button type="button" data-pp="flag-rename">重命名</button><button type="button" data-pp="flag-delete">删除</button></div>
 <dialog data-pp="flag-editor" aria-labelledby="parallel-flag-editor-title">
  <div class="detail-title" id="parallel-flag-editor-title" data-pp="flag-editor-title"></div>
@@ -485,8 +514,15 @@ function makeScene(){
  for(const row of layouts){
   const group=svg('g',{'data-stage-row':row.stage??'unknown','data-rank':row.rank,'data-row-y':row.y,'data-row-height':row.height});
   group.append(svg('rect',{x:0,y:row.y,width,height:row.height,fill:row.rank%2?'#fbfcfd':'#f8fafb'}));
-  const caption=svg('text',{x:8,y:row.y+19,fill:'#253c53','font-weight':600,'font-size':width<600?10:12,'data-rank-label':row.rank,cursor:'help'});
-  caption.append(svg('tspan',{x:8},'Stage '+(row.stage??'?')),svg('tspan',{x:8,dy:16},'Rank '+row.rank));
+  const caption=svg('g',{'data-rank-label':row.rank,cursor:'pointer',tabindex:0,role:'button','aria-haspopup':'dialog','aria-label':'Stage '+(row.stage??'?')+' Rank '+row.rank+' 通信组'});
+  const rankText=svg('text',{x:8,y:row.y+19,fill:'#253c53','font-weight':600,'font-size':width<600?10:12,'pointer-events':'none'});
+  caption.addEventListener('pointerenter',event=>{if(event.pointerType!=='touch'&&!drag)showRankGroups(caption);});
+  caption.addEventListener('pointerleave',scheduleRankClose);
+  caption.addEventListener('pointerdown',event=>event.stopPropagation());
+  caption.addEventListener('click',event=>{event.stopPropagation();showRankGroups(caption,true);});
+  caption.addEventListener('keydown',event=>{if(['Enter',' '].includes(event.key)){event.preventDefault();showRankGroups(caption,true);}});
+  rankText.append(svg('tspan',{x:8},'Stage '+(row.stage??'?')),svg('tspan',{x:8,dy:16},'Rank '+row.rank));
+  caption.append(svg('rect',{x:4,y:row.y+3,width:62,height:39,fill:'transparent','pointer-events':'all'}),rankText);
   group.append(caption);
   for(const lane of row.laneList){group.append(svg('text',{x:left-10,y:lane.y+Math.min(lane.height/2+4,16*verticalScale),fill:'#8290a1','font-size':10,'text-anchor':'end','data-lane-label':lane.kind,'data-lane-key':lane.key},lane.label));if(lane.kind==='free'||lane.kind==='uncovered_communication')group.lastChild.append(svg('desc',{},'Overlap Analysis 原始区间'));group.append(svg('line',{x1:left,y1:lane.y+lane.height-3,x2:left+plot,y2:lane.y+lane.height-3,stroke:'#eaf0f4','stroke-width':.6}));}backgrounds.append(group);
  }
@@ -495,7 +531,7 @@ function makeScene(){
  }
  for(const [key,events]of hardwareRows)scene.hardwareIndexes.set(key,makeIndex(events));
  for(const region of phaseRegions){
-  if(String(region.step)!==q('step').value)continue;
+  if(region.displayable===false||String(region.step)!==q('step').value)continue;
   const replays=selectedPhases.has('r')?(recomputeByParent.get(region.region_id)||[]):[];
   const row=rowMap.get(Number(region.rank)),lane=row?.lanes.compute||row?.lanes.communication;if(!lane)continue;
   const layerItems=row.lanes.compute&&selectedPhases.has('layer')?layersByParent.get(region.region_id)||[]:[];
@@ -543,7 +579,11 @@ function drawCompute(){
   r.rect.setAttribute('width',Math.max(0,right-left));
   r.rect.setAttribute('visibility',parentShown?'visible':'hidden');
   r.rect.setAttribute('tabindex',parentShown?'0':'-1');
-  const caption=fitLabel(r.region.label,right-left-4,r.nested.length?'8px system-ui':'10px system-ui');
+  const font=r.nested.length?'8px system-ui':'10px system-ui',space=right-left;
+  const compact=/^\d+[fb]$/.test(r.region.label)&&space>=Math.max(6,r.region.label.length*3)&&space<textWidth(r.region.label,font)+4;
+  const caption=compact?r.region.label:fitLabel(r.region.label,space-4,font);
+  if(compact){r.label.setAttribute('lengthAdjust','spacingAndGlyphs');r.label.setAttribute('textLength',Math.min(space-0.5,textWidth(caption,font)));}
+  else{r.label.removeAttribute('textLength');r.label.removeAttribute('lengthAdjust');}
   r.label.textContent=caption;
   r.label.setAttribute('x',(left+right)/2);
   r.label.setAttribute('visibility',parentShown&&caption?'visible':'hidden');
@@ -571,6 +611,90 @@ function drawCanvas(){
 }
 function hardwareHit(x,y){if(!scene)return null;for(const row of scene.layouts)for(const kind of intervalKinds){const lane=row.lanes[kind];if(!lane||y<lane.eventY||y>lane.eventY+lane.eventHeight)continue;const hits=scene.canvasHits.get(row.rank+'|'+kind)||[];for(let i=hits.length-1;i>=0;i--){const hit=hits[i];if(x>=hit.x&&x<=hit.x+hit.width)return hit;}}return null;}
 function hideHover(){q('operator-tooltip').hidden=true;}
+const rankPanel=q('rank-groups'),sampledRanks=new Set(data.events.map(event=>Number(event.rank)));
+let rankTimer,rankAnchor,rankSelection=null;
+function closeRankGroups(){clearTimeout(rankTimer);rankPanel.hidden=true;rankAnchor=null;}
+function scheduleRankClose(){clearTimeout(rankTimer);rankTimer=setTimeout(()=>{if(!rankPanel.matches(':hover,:focus-within'))closeRankGroups();},300);}
+function selectRankGroup(rank,group,checked){
+ if(rankSelection?.rank!==rank){
+  rankSelection={rank,groups:new Set(),stages:new Set(graphRanks),ranks:new Set(selectedRanks),domains:new Set(selectedDomains),previousGroups:new Set(selectedGroups)};
+ }
+ const selection=rankSelection;
+ if(checked)selection.groups.add(group);else selection.groups.delete(group);
+ const active=selection.groups.size>0;
+ const members=active?new Set():selection.ranks,domains=active?new Set():selection.domains;
+ for(const item of selection.groups){
+  for(const member of item.members.map(Number))if(sampledRanks.has(member))members.add(member);
+  const domain=canonicalDomain(item.domain||item.kind);
+  domains.add(domainNames.includes(domain)?domain:'unresolved');
+ }
+ graphRanks.clear();
+ for(const input of q('graph-stages').querySelectorAll('[data-stage-ranks]')){
+  const stageMembers=JSON.parse(input.dataset.stageRanks);
+  input.checked=stageMembers.some(member=>selection.stages.has(member)||members.has(member));
+  if(input.checked)for(const member of stageMembers)graphRanks.add(member);
+ }
+ selectedRanks.clear();for(const member of members)selectedRanks.add(member);
+ selectedDomains.clear();for(const domain of domains)selectedDomains.add(domain);
+ refreshStageLabels();syncDependentFilters(false);syncDomainInputs();
+ if(!active){
+  selectedGroups.clear();for(const id of selection.previousGroups)selectedGroups.add(id);
+  refreshGroupOptions(false);rankSelection=null;
+ }
+ resetSelection();page=1;render();
+ rankAnchor=q('chart').querySelector(`[data-rank-label="${rank}"]`);
+}
+function clearRankSelection(event){
+ if(event.target.closest('[data-pp="graph-stage-picker"],[data-pp="rank-picker"],[data-pp="domain-picker"],[data-pp="group-picker"],[data-pp="stream-picker"]'))rankSelection=null;
+}
+root.addEventListener('change',clearRankSelection,true);
+root.addEventListener('click',event=>{if(event.target.closest('button'))clearRankSelection(event);},true);
+function showRankGroups(anchor,focus=false){
+ clearTimeout(rankTimer);hideHover();rankAnchor=anchor;
+ const rank=Number(anchor.dataset.rankLabel),groups=(data.groups||[]).filter(group=>(group.members||[]).some(member=>Number(member)===rank));
+ groups.sort((left,right)=>domainNames.indexOf(canonicalDomain(left.domain||left.kind))-domainNames.indexOf(canonicalDomain(right.domain||right.kind))||groupLabel(left).localeCompare(groupLabel(right)));
+ const header=detailElement('header','Stage '+(stageOf(rank)??'?')+' · Rank '+rank),close=detailElement('button');
+ const closeIcon=svg('svg',{class:'lucide lucide-x',viewBox:'0 0 24 24',width:16,height:16,fill:'none',stroke:'currentColor','stroke-width':2,'stroke-linecap':'round','aria-hidden':'true'});
+ closeIcon.append(svg('path',{d:'M18 6 6 18M6 6l12 12'}));close.append(closeIcon);close.title='关闭通信组';
+ close.type='button';close.setAttribute('aria-label','关闭通信组');close.addEventListener('click',()=>{rankAnchor?.focus({preventScroll:true});closeRankGroups();});header.append(close);
+ const table=document.createElement('table'),head=table.createTHead().insertRow(),body=table.createTBody();
+ for(const name of ['选择','通信域','通信组','组ID','成员卡'])head.append(detailElement('th',name));
+ for(const group of groups){
+  const row=body.insertRow(),domain=[canonicalDomain(group.domain||group.kind),...(group.domain_aliases||[])].join(' / ');
+  const button=detailElement('button',domain),members=group.members.map(Number),captured=members.filter(member=>sampledRanks.has(member));
+  const choice=document.createElement('input');choice.type='checkbox';choice.dataset.rankGroup=String(group.group_id);
+  choice.checked=rankSelection?.rank===rank&&rankSelection.groups.has(group);choice.disabled=!captured.length;
+  choice.setAttribute('aria-label',domain+' 通信组 '+groupLabel(group));choice.title='选择实采卡 '+captured.join(', ');
+  choice.addEventListener('change',()=>selectRankGroup(rank,group,choice.checked));row.insertCell().append(choice);
+  button.type='button';button.dataset.rankDomain=domain;button.title=choice.title;button.disabled=choice.disabled;
+  button.addEventListener('click',()=>choice.click());row.insertCell().append(button);
+  row.insertCell().textContent=groupLabel(group);row.insertCell().textContent=group.group_id;
+  row.insertCell().textContent=members.map(member=>sampledRanks.has(member)?member:member+'（未采集）').join(', ');
+ }
+ if(!groups.length){const empty=body.insertRow().insertCell();empty.colSpan=5;empty.textContent='没有已确认的通信组';}
+ rankPanel.replaceChildren(header,table);rankPanel.dataset.rank=rank;rankPanel.hidden=false;
+ rankPanel.scrollTop=0;placeRankGroups();
+ if(focus)(rankPanel.querySelector('[data-rank-group]:enabled')||close).focus({preventScroll:true});
+}
+function placeRankGroups(){
+ if(!rankAnchor?.isConnected){closeRankGroups();return;}
+ const box=rankAnchor.getBoundingClientRect();
+ if(box.bottom<=0||box.top>=innerHeight){closeRankGroups();return;}
+ rankPanel.style.left='10px';rankPanel.style.maxHeight='';
+ const beside=box.right+rankPanel.offsetWidth+12<=innerWidth;
+ const below=innerHeight-box.bottom,above=box.top;
+ if(!beside)rankPanel.style.maxHeight=Math.max(60,Math.min(520,Math.max(above,below)-12))+'px';
+ const top=beside?box.top-8:below>=above?box.bottom+2:box.top-rankPanel.offsetHeight-2;
+ rankPanel.style.left=(beside?box.right+2:10)+'px';
+ rankPanel.style.top=Math.max(10,Math.min(top,innerHeight-rankPanel.offsetHeight-10))+'px';
+}
+rankPanel.addEventListener('pointerenter',()=>clearTimeout(rankTimer));
+rankPanel.addEventListener('pointerleave',scheduleRankClose);
+rankPanel.addEventListener('focusout',scheduleRankClose);
+document.addEventListener('pointerdown',event=>{if(!rankPanel.contains(event.target)&&!rankAnchor?.contains(event.target))closeRankGroups();},true);
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!rankPanel.hidden){event.preventDefault();event.stopPropagation();rankAnchor?.focus({preventScroll:true});closeRankGroups();}},true);
+window.addEventListener('scroll',event=>{if(!rankPanel.hidden&&!rankPanel.contains(event.target))placeRankGroups();},true);
+window.addEventListener('resize',closeRankGroups);
 function chartYToClient(y){
  const bounds=q('chart').getBoundingClientRect();
  return bounds.top+y*bounds.width/scene.width;
@@ -585,15 +709,14 @@ function placeTimelineTooltip(tooltip,pointer,bottom){
  tooltip.style.left=Math.max(8,Math.min(window.innerWidth-tooltip.offsetWidth-8,pointer.clientX+12))+'px';
 }
 function showHover(pointer,x,y,hit){
- const tooltip=q('operator-tooltip');let e=hit?.event,aggregate=hit?.aggregate?hit:null,region=null,groupInfo=null;
- const rankLabel=pointer.target.closest('[data-rank-label]');if(rankLabel){const rank=Number(rankLabel.dataset.rankLabel),groups=(data.groups||[]).filter(g=>[canonicalDomain(g.domain||g.kind),...(g.domain_aliases||[])].some(domain=>selectedDomains.has(domain))&&selectedGroups.has(String(g.group_id))&&(g.members||[]).some(member=>Number(member)===rank)).sort((a,b)=>domainNames.indexOf(canonicalDomain(a.domain||a.kind))-domainNames.indexOf(canonicalDomain(b.domain||b.kind))||String(a.group_id).localeCompare(String(b.group_id)));groupInfo='Stage '+(stageOf(rank)??'?')+' · Rank '+rank+'\n'+(groups.length?groups.map(g=>[canonicalDomain(g.domain||g.kind),...(g.domain_aliases||[])].join(' / ')+' · 通信组 '+groupLabel(g)+'\n组ID：'+g.group_id+'\n成员卡：'+g.members.join(', ')).join('\n\n'):'当前勾选的通信域 / 通信组中没有此卡的已确认通信组。');}
+ if(!rankPanel.hidden||pointer.target.closest('[data-rank-label]'))return;
+ const tooltip=q('operator-tooltip');let e=hit?.event,aggregate=hit?.aggregate?hit:null,region=null;
  if(aggregate){const index=scene.hardwareIndexes.get(aggregate.rank+'|'+aggregate.kind),at=viewStart+(x-scene.left)/scene.plot*(viewEnd-viewStart),exact=queryIndex(index,at,at).filter(e=>e._start<=at&&e._end>=at).sort((a,b)=>a._duration-b._duration);if(exact.length){e=exact[0];aggregate=null;}}
  let block=pointer.target.closest('[data-event],[data-compute-region],[data-compute-label]');
  if(!hit){if(block?.dataset.event)e=eventMap.get(block.dataset.event);else if(block)region=regionMap.get(block.dataset.computeRegion||block.dataset.computeLabel);}
  if(block?.dataset.computeLabel)block=q('chart').querySelector('[data-compute-region="'+CSS.escape(block.dataset.computeLabel)+'"]');
  if((e&&selectedId!=null&&String(e.event_id)===String(selectedId))||(region&&region.region_id===selectedRegionId)){hideHover();return;}
- if(groupInfo){delete tooltip.dataset.subjectKey;tooltip.style.width='max-content';tooltip.textContent=groupInfo;delete tooltip.dataset.eventId;tooltip.dataset.rank=rankLabel.dataset.rankLabel;}
- else if(e){const key='event|'+e.event_id+'|'+q('unit').value;if(tooltip.dataset.subjectKey!==key){renderSubject(tooltip,e,true);tooltip.dataset.subjectKey=key;}tooltip.dataset.eventId=e.event_id;}
+ if(e){const key='event|'+e.event_id+'|'+q('unit').value;if(tooltip.dataset.subjectKey!==key){renderSubject(tooltip,e,true);tooltip.dataset.subjectKey=key;}tooltip.dataset.eventId=e.event_id;}
  else if(region){const key='region|'+region.region_id+'|'+q('unit').value;if(tooltip.dataset.subjectKey!==key){renderSubject(tooltip,region,true);tooltip.dataset.subjectKey=key;}delete tooltip.dataset.eventId;}
  else if(aggregate){delete tooltip.dataset.subjectKey;renderAggregate(tooltip,aggregate);delete tooltip.dataset.eventId;}
  else if(isCommunicationBlank(x,y)){renderBlankDomains(tooltip);}

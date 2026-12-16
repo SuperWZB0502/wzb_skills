@@ -17,7 +17,8 @@ sys.path.append(str(Path(__file__).resolve().parents[2] / 'parallel/script'))
 from trace_records import iter_trace as _iter_trace
 
 VERSION = 2
-CATEGORIES = ('TP', 'CP', 'EP', 'DP', 'PP', 'Grad AR', '其他通信')
+SHARED = ('CP-Shard', 'TP-EP', 'DP-Replica', 'DP-With-CP', 'GLOBAL')
+CATEGORIES = ('TP', 'CP', 'EP', 'DP', 'PP', 'Grad AR', '其他通信', *SHARED)
 GROUP_LANE = re.compile(r'^Group (.+) Communication$')
 STEP = re.compile(r'ProfilerStep(?:#|\s*)(\d+)')
 RELEVANT_CONTEXT = re.compile(

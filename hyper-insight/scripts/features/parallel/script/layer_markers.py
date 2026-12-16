@@ -194,13 +194,25 @@ def rank_layers(trace, origin, parents, events):
 
 def collect_layer_regions(report):
     by_rank = defaultdict(dict)
+    annotated = []
     for region in report.get('compute_regions', []):
+        for layer in region.get('recorded_layers', []):
+            device = bool(layer.get('event_ids'))
+            start = max(Decimal(layer.get('device_start_us',layer['start_us'])), Decimal(region['display_start_us']))
+            end = min(Decimal(layer.get('device_end_us',layer['end_us'])), Decimal(region['display_end_us']))
+            if end <= start or not region.get('displayable',True):
+                continue
+            annotated.append(dict(region_id=f"{region['region_id']}:layer:{layer['ordinal']}",parent_region_id=region['region_id'],
+                rank=region['rank'],stage=region['stage'],step=region['step'],phase='f',model_role='student',
+                layer_number=layer['number'],label=f"L{layer['number']}f",kernel_count=len(layer.get('event_ids',[])),event_ids=layer.get('event_ids',[]),
+                start_us=str(start),end_us=str(end),framework_start_us=layer['start_us'],framework_end_us=layer['end_us'],
+                duration_us=str(end-start),basis='显式层标记经 torch_to_npu 关联设备计算' if device else 'CPU 层标记与微批显示区间的交集'))
         if PHASES.get(region.get('source_name')) == region['phase'] and all(
             region.get(key) is not None for key in ('framework_start_us', 'framework_end_us')
         ):
             by_rank[str(region['rank'])][region['region_id']] = region
     if not by_rank:
-        return []
+        return annotated
     traces = {str(item['rank']): Path(item['trace']) for item in report.get('sources', []) if item.get('trace')}
     events = defaultdict(list)
     for event in report.get('events', []):
@@ -208,7 +220,7 @@ def collect_layer_regions(report):
         if event['kind'] == 'compute' and rank in by_rank:
             events[rank].append(event)
     origin = tick(report['time_origin_us'])
-    return [
+    return annotated + [
         region for rank, parents in by_rank.items() if rank in traces and traces[rank].is_file()
         for region in rank_layers(traces[rank], origin, parents, events[rank])
     ]

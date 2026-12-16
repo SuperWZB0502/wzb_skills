@@ -4,6 +4,25 @@
 
 ## 统一入口
 
+双框架共用 `--framework auto`，可选 `hyper-parallel` 或 `xy-train`。以下为 HyperParallel 补证示例：
+
+```bash
+python3 "$SKILL_DIR/scripts/run_analysis.py" --profiling "$RUN/profiling" --output-dir "$RESULT" \
+  --launch-script "$SRC/run.sh" --training-source "$SRC/train.py" \
+  --training-source "$SRC/network.py" --training-source "$DEMO/plan.py" \
+  --log-dir "$RUN/logs"
+```
+
+XY-Train 同一入口及可选复核查询：
+
+```bash
+python3 "$SKILL_DIR/scripts/run_analysis.py" --profiling "$RUN/profiling" --output-dir "$OUT" \
+  --launch-script "$SRC/run_xy.sh" --training-source "$SRC/train_xy.py" --log-dir "$RUN/run_log"
+python3 "$SKILL_DIR/scripts/query_evidence.py" --output-dir "$OUT" --feature review --limit 20
+```
+
+仅静态读取指定材料。脚本内声明的配置见[设计](dual-framework-design.md)，不提供单独的配置参数。有 `$RUN/source.sha256` 时核对同名文件，缺清单仅保留候选。HyperParallel 示例按 `logs/*/*/<rank>/stdout.log` 核对 `mesh ready`、`RESULT` 和 `DONE`；XY-Train 按 `worker_<rank>.log` 读取训练参数与可选的逐卡记录。`--source-root` 仅用于网页 Agent 授权。`run_evidence.json` 含内部组标识，`evidence.json` 记录字段来源，`review_queue.json` 是复核队列。仅交付脱敏的合并 HTML。更换补证材料时正常重跑，不使用 `--render-only`。原有同级 `run_log/` 自动发现机制仍适用。
+
 ```bash
 python3 "$SKILL_DIR/scripts/run_analysis.py" --profiling /data/job/profiling --output-dir /data/reports/job
 python3 "$SKILL_DIR/scripts/run_analysis.py" --profiling /data/job --output-dir /data/reports/job --log-dir /data/job/run_log
@@ -26,6 +45,20 @@ python3 -m playwright install chromium
 `--refresh`重建派生数据；`--reindex`额外重建功能2原始索引。通常使用正常入口让它判断缓存有效性，修改模板用render-only即可。
 
 默认Grad AR模式为gradient；`--grad-ar-mode pp_allreduce`是保留的旧兼容口径，仅在用户明确要求时使用。
+
+## 离线验收
+
+`launch_offline.py` 与主入口共用 `--framework`、`--launch-script`、可重复的 `--training-source` 和 `--log-dir`。新输出目录未指定网页 Agent 时，主入口发出 `ai_choice_reminder`，不阻塞、不联网。已确认选择时忽略提醒；重绘和复验不提醒。
+
+```bash
+python3 scripts/offline_checks.py "$OUT"
+python3 scripts/check_offline.py
+node scripts/features/parallel/script/check_rank_groups.cjs "$OUT/report.html"
+```
+
+第一条只读可信工作流和工作流记录的 HTML、字段证据及并行校验文件，可追加其他分析目录，每个目录输出一行 JSON。不执行页面脚本，不重扫原始采集。正常生成或 `--render-only` 在替换合并页前自动执行同一套结构与语义检查，结果写入 `workflow.json`、`offline_checks.json` 和 `summary.md`。已生成报告复验还对照整页 SHA-256 和大小。`complete`、`partial` 复验返回 0，按 `actions` 区分证据不足和所需材料；损坏、已验证的收发边界越界或工作流不匹配返回 2。离线复验不替代重跑原始数据的 `--validate-only`。先检查主流程返回码，功能失败不能因其他页面可用而忽略。
+
+第二条运行合成回归。第三条为完整 Skill 的可选本机浏览器验收，只接受可信的时间轴 HTML，支持多文件；需预装 Node、playwright-core 和 Chromium，可用 `PLAYWRIGHT_CORE`、`CHROMIUM_BIN` 指定本地位置。检查桌面与窄屏的域勾选、成员并集、移除和筛选恢复。无合适组标为 `not_applicable`，只有一个可测试组时 `multi=false`。常规生成不依赖浏览器。
 
 ## 辅助分析
 

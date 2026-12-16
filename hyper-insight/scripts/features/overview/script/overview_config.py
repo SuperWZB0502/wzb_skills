@@ -110,7 +110,10 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
     rows = [{'rank':rank, 'metadata':data, 'metadata_path':str(Path(rank_folders[rank]) / 'profiler_metadata.json')}
             for rank, data in metadata.items()]
     training = resolve_training(rows, log_root, logs)
-    _, topology = resolve_topology(profiling, rows, training, log_root)
+    normalized, topology = resolve_topology(profiling, rows, training, log_root)
+    metadata = {item['rank']:item['metadata'] for item in normalized}
+    from hyper_evidence import current
+    evidence = current()
     summary = result['summary'] = training['summary']
     result['verified_domains'] = topology['roles']
     result['configuration_conflicts'] = training['conflicts']
@@ -150,11 +153,19 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
         if len(stages) == 1:
             group_id, members, stage = candidates[0]
             row['stage'] = stage
+            observed = evidence.get('layers', {}).get(str(rank))
+            if observed:
+                row['层数'] = len(observed)
+                sources.append({'type':'trace_layer_ids','rank':rank,'key':'层数','file':None,'line':None,'value':observed})
+            replayed = evidence.get('replayed_layers', {}).get(str(rank))
+            if replayed:
+                row['重计算'] = len(replayed)
+                sources.append({'type':'trace_recompute_fn','rank':rank,'key':'重计算','file':None,'line':None,'value':replayed})
             row['pp_group'] = {'id': group_id, 'members': members,
                                'evidence': '已核验 PP 通信组及 global_ranks 中的顺序'}
             sources.append({'file': str(Path(folder) / 'profiler_metadata.json'),
                             'line': None, 'type': 'parallel_group', 'rank': rank,
-                            'key': f'parallel_group_info.{group_id}.global_ranks',
+                            'key': 'distributed_args.groups.pp' if group_id in evidence.get('roles',{}) else f'parallel_group_info.{group_id}.global_ranks',
                             'value': members, 'stage': stage})
             if valid_layers:
                 row['层数'] = layers[stage]
@@ -210,12 +221,18 @@ def collect_config(profiling: Path, rank_folders: dict[int, Path], log_dir=None)
                             'output_unit': 'GiB', 'max_allocated_mib': str(allocated),
                             'max_reserved_mib': str(reserved), 'scope': 'cumulative',
                             'capture_end_evidence': 'before profiling parsing' if parse_line else 'profiler schedule'})
+        elif str(rank) in evidence.get('peak_bytes', {}):
+            peak = evidence['peak_bytes'][str(rank)]
+            row['显存'] = format(Decimal(peak) / 1024**3, 'f')
+            row['memory_iteration'] = evidence['profile']['training_step']
+            sources.append({'file':str(path),'line':None,'type':'run_log_peak_bytes','rank':rank,
+                            'key':'peak_bytes','scope':'cumulative','source_unit':'bytes','output_unit':'GiB','value':peak})
         else:
             warnings.append(f'卡号 {rank} 缺少采集结束附近可关联的显存峰值日志，显存保留为空')
 
     result['notes'].extend([
         '配置卡数来自 world_size；实际采集卡数另按已发现的全局 rank 统计。EP 不作为 world_size 乘法项重复计算。',
-        'MBN = GBS / (DP × MBS)，由训练参数计算；未知项不按目录名称推测。',
+        'MBN 优先由 GBS / (DP × MBS) 计算，也可来自逐卡成对的显式前反向编号。层数可来自实采的不同层标记。',
         '层数与重计算为训练配置，按元数据 PP 组的 Stage 映射；不将 worker 目录序号作为卡号。',
         '显存为采集结束附近日志的 max allocated 累计峰值（GiB）；日志 MB 实为 MiB，除以 1024。'
         '该值不是所选 Step 独立峰值，也不包括框架分配器之外的全部 NPU 占用；max reserved 单独保留。',

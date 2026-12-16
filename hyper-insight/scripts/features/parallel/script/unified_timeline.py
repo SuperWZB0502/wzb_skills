@@ -25,6 +25,9 @@ def _attach_stack(event, association):
 
 def build_unified_report(pp_report, domain_reports, streams, markers=None):
     """Return one graph with domain filters and independent lane types."""
+    from hyper_evidence import current
+    from communication_rules import classify_call
+    external=current().get('external',{})
     from timeline_colors import color_config
     markers = markers or {}
     steps = pp_report['steps']
@@ -48,6 +51,8 @@ def build_unified_report(pp_report, domain_reports, streams, markers=None):
             event = dict(original, kind='communication', domain=domain)
             if streams.get('stack_requested',True):_attach_stack(event, communication_stacks.get(identity))
             else:event.update(stack_status='not_requested',stack_reason='本次仅导出通信，未请求调用栈分析。')
+            frames=stack_table.get(event.get('stack_id'),{}).get('frames',[]) if event.get('stack_status')=='available' else []
+            event['purpose_category'], event['purpose_reason']=classify_call(event,frames,external)
             events.append(event)
     for original in streams.get('events', []):
         if str(original['step']) not in steps:

@@ -24,8 +24,15 @@ TRAINING_ARGUMENT = re.compile(r'^\s+(\w+)\s+\.{2,}\s+(.*?)\s*$')
 
 
 def resolve_training(rows, log_dir, logs=None):
+    from hyper_evidence import current
+    evidence = current()
     records = mesh_training_arguments(log_dir)
-    warnings, sources, conflicts = [], [], []
+    for label, field in SUMMARY_KEYS.items():
+        value = evidence.get('external', {}).get(label)
+        if value is not None:
+            records[field].append((value, {'type':'verified_training_source','key':field,'value':value,'line':None,'file':None}))
+    warnings, conflicts = [], []
+    sources: list[dict] = []
     keys = set(SUMMARY_KEYS.values()) | {'rampup_batch_size'}
     for rank in sorted({0, *(int(row['rank']) for row in rows)}):
         path = Path(log_dir) / f'worker_{rank}.log'
@@ -51,7 +58,7 @@ def resolve_training(rows, log_dir, logs=None):
             if args[key] is not None:
                 records[key].append((args[key], {'type':'profiler_metadata', 'rank':row['rank'],
                     'file':row.get('metadata_path'), 'line':None, 'key':'distributed_args.'+key, 'value':args[key]}))
-    summary = dict.fromkeys([*SUMMARY_KEYS, 'MBN'])
+    summary: dict[str, int | None] = dict.fromkeys([*SUMMARY_KEYS, 'MBN'])
     for label, field in SUMMARY_KEYS.items():
         entries = records.get(field, [])
         if not entries:
@@ -64,23 +71,36 @@ def resolve_training(rows, log_dir, logs=None):
         else:
             summary[label] = value
     dimensions = ('TP', 'CP', 'DP', 'PP', 'profiling_ranks')
-    if all(summary[key] for key in dimensions):
-        if summary['TP'] * summary['CP'] * summary['DP'] * summary['PP'] != summary['profiling_ranks']:
+    tensor, context, data, pipeline, world = (summary[key] for key in dimensions)
+    if tensor and context and data and pipeline and world:
+        if tensor * context * data * pipeline != world:
             conflicts.extend(dimensions)
             warnings.append('world_size 与 TP×CP×DP×PP 不一致，禁用配置推导')
             for key in dimensions:
                 summary[key] = None
+    global_batch, data, micro_batch = summary['GBS'], summary['DP'], summary['MBS']
     rampup = records.get('rampup_batch_size', [])
     sources.extend(source for _, source in rampup)
     if any(value is not None for value, _ in rampup):
         warnings.append('启用了 batch size rampup，不使用静态 GBS 推断 MBN')
-    elif all(summary[key] for key in ('GBS', 'DP', 'MBS')):
-        count, remainder = divmod(summary['GBS'], summary['DP'] * summary['MBS'])
+    elif global_batch and data and micro_batch:
+        count, remainder = divmod(global_batch, data * micro_batch)
         if remainder:
             warnings.append('GBS / (DP × MBS) 不是整数，MBN 保留为空')
         else:
             summary['MBN'] = count
             sources.append({'type':'derived','file':None,'line':None,'key':'MBN','formula':'GBS / (DP * MBS)'})
+    for label, kind, source in [('MBN','profile','trace_micro_pairs'),('MBN','external','verified_training_source')]:
+        observed = evidence.get(kind, {}).get(label)
+        if observed is None or label in conflicts:
+            continue
+        if summary[label] not in (None, observed):
+            warnings.append(f'{label} 与补充证据冲突，保留未知')
+            summary[label] = None
+            conflicts.append(label)
+        elif not conflicts and (kind == 'profile' or not any(value is not None for value, _ in rampup)):
+            summary[label] = observed
+            sources.append({'type':source, 'file':None, 'line':None, 'key':label, 'value':observed})
     return {'summary':summary, 'sources':sources, 'warnings':warnings, 'conflicts':conflicts}
 
 

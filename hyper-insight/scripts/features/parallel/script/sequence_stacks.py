@@ -5,6 +5,7 @@ from decimal import Decimal
 from heapq import heappop, heappush
 import hashlib
 import json
+import re
 
 
 REFERENCE_VERSION = 1
@@ -123,7 +124,7 @@ def _phase_sequences(rank, stage, pp_report, lanes, launches):
                 sequences.append({'rank': rank, 'stage': stage, 'step': step, 'micro': micro,
                                   'phase': phase, 'region_id': region, 'kind': kind, 'rows': []})
             previous = region
-            module = next((name for name in reversed(dispatch['scopes']) if name.startswith('hy106.model.')), None)
+            module = next((name for name in reversed(dispatch['scopes']) if re.search(r'(?:^|\.)layer\.\d+$',name)), None)
             sequences[-1]['rows'].append({'event_id': identity, 'token': _token(kind, event),
                                           'stack_id': event.get('stack_id'), 'module': module})
     return sequences
@@ -191,6 +192,34 @@ def _matches(index, target, stacks, reference_stacks):
             yield row['event_id'], source, end - begin
 
 
+def phase_candidates(references, targets, stacks, recorded):
+    if {ref['phase'] for ref in references} != {'f','b'}:
+        return []
+    index = SequenceIndex([dict(row, phase=ref['phase'], region=ref['region_id']) for row in ref['rows']]
+                          for ref in references)
+    candidates = {}
+    rejected = set()
+    for begin, end, offset in index.blocks(targets):
+        anchors = 0
+        for position in range(begin, end):
+            source = index.rows[position + offset]
+            target = targets[position]
+            if source['stack_id'] and target['stack_id']:
+                if stacks[source['stack_id']]['frames'] != recorded[target['stack_id']]['frames']:
+                    break
+                anchors += 1
+        else:
+            if anchors < 2:continue
+            for position in range(begin, end):
+                source = index.rows[position + offset]
+                identity = targets[position]['event_id']
+                if identity in candidates and candidates[identity]['reference_event'] != source['event_id']:
+                    rejected.add(identity)
+                candidates[identity] = dict(event_id=identity, phase=source['phase'], status='candidate',
+                    reference_event=source['event_id'], reference_region=source['region'], length=end-begin, anchors=anchors)
+    return [value for key,value in candidates.items() if key not in rejected]
+
+
 def transfer_rank(rank, stage, rank_data, pp_report, data, external):
     """Build the first paired micro reference and annotate a rank offline."""
     lanes = defaultdict(list)
@@ -218,6 +247,19 @@ def transfer_rank(rank, stage, rank_data, pp_report, data, external):
     if not direct:
         own = []
     source = external if external is not None else {'sequences': own, 'stacks': direct}
+    known = {row['event_id'] for seq in sequences for row in seq['rows']}
+    data['phase_candidates'] = []
+    for (kind, track), events in lanes.items():
+        references = [seq for seq in source['sequences'] if seq['rank']==rank and seq['stage']==stage and seq['kind']==kind]
+        if not references or stage is None:continue
+        by_step = defaultdict(list)
+        for event in sorted(events,key=lambda item:Decimal(item['absolute_start_us'])):
+            by_step[event['step']].append(dict(event_id=event['event_id'],token=_token(kind,event),stack_id=event.get('stack_id')))
+        for step, targets in by_step.items():
+            if all(item['event_id'] in known for item in targets):continue
+            for candidate in phase_candidates(references, targets, source['stacks'], data['stacks']):
+                if candidate['event_id'] not in known:
+                    data['phase_candidates'].append(dict(candidate, rank=rank, step=step, kind=kind, track=track))
     grouped = defaultdict(list)
     for seq in source['sequences']:
         if seq['rank'] == rank:

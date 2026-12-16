@@ -31,6 +31,9 @@ def main(argv=None):
     parser.add_argument('--step', help='仅分析指定 Step')
     parser.add_argument('--workers', type=int, help='逐卡并发数')
     parser.add_argument('--log-dir', type=Path, help='单独保存的训练日志目录')
+    parser.add_argument('--framework', choices=('auto', 'hyper-parallel', 'xy-train'))
+    parser.add_argument('--launch-script', type=Path, help='只读启动脚本，静态解析引用的配置')
+    parser.add_argument('--training-source', type=Path, action='append', default=[], help='只读训练源码，可重复指定')
     parser.add_argument('--stack-reference', type=Path, help='同配置采集的 Python 栈参考文件')
     args = parser.parse_args(argv)
 
@@ -45,10 +48,12 @@ def main(argv=None):
     output = (args.output_dir or default_output(source)).expanduser().resolve()
     print(f'采集输入 {source}\n解析输出 {output}', flush=True)
     command = ['--profiling', str(source), '--output-dir', str(output), '--features', features]
-    for name in ('step', 'workers', 'log_dir', 'stack_reference', 'work_dir', 'agent_cli', 'port'):
+    for name in ('step', 'workers', 'log_dir', 'stack_reference', 'work_dir', 'agent_cli', 'port', 'framework', 'launch_script'):
         value = getattr(args, name)
         if value is not None:
             command.extend(('--' + name.replace('_', '-'), str(value)))
+    for training_file in args.training_source:
+        command.extend(('--training-source', str(training_file)))
     from run_analysis import main as analyze
 
     try:

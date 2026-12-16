@@ -32,6 +32,8 @@ def validate(output_dir,deep=False,communication_only=False):
                 if str(e['step']) in pp['steps']:expected[e['event_id']]=event_digest(e,e['kind'],None)
     markers=load_json(out/'phase_markers.json') if not communication_only and (out/'phase_markers.json').exists() else {}
     marker_ids={identity for r in markers.get('optimizer_regions',[])+markers.get('recompute_regions',[]) for identity in r.get('event_ids',[])}
+    for region in pp.get('compute_regions',[]):
+        marker_ids.update(region.get('display_event_ids',[]))
     marker_events={};adam_events=defaultdict(set)
     actual=Counter();stack_status_counts=Counter();actual_domains=Counter();by_step=defaultdict(Counter);seen=set();stack_ids=set();actual_stacks=set();checked=0
     with (out/'unified_report.json').open('rb') as handle:
@@ -50,6 +52,24 @@ def validate(output_dir,deep=False,communication_only=False):
     if expected:errors.append(f'{len(expected)}个来源事件未出现在统一图中')
     if actual!=Counter(summary['stats']['by_kind']):errors.append('事件流汇总与统一报告不符')
     if actual_domains!=domain_counts:errors.append('通信域汇总与来源不符')
+    for region in pp.get('compute_regions',[]):
+        if not region.get('displayable',True):
+            continue
+        boundary = region.get('display_event_ids')
+        if boundary:
+            first,last = (marker_events.get(identity,{}) for identity in boundary)
+            if any(event.get('kind')!='compute' or event['rank']!=region['rank'] or event['step']!=region['step'] for event in (first,last)) or (
+                    first['start_us'] != region['display_start_us'] or last['end_us'] != region['display_end_us']):
+                errors.append('微批显示边界未对应同卡同 Step 设备算子：'+region['region_id'])
+    regions = {region['region_id']:region for region in pp.get('compute_regions',[])}
+    for event in pp['events'] if not communication_only else ():
+        for edge in event.get('transfers',[]):
+            receive = edge['direction']=='recv'
+            region = regions.get(edge.get('target_region_id' if receive else 'source_region_id'))
+            if not region or not region.get('displayable',True) or not edge.get('compute_evidence'):
+                continue
+            if (D(event['end_us'])>D(region['display_start_us']) if receive else D(event['start_us'])<D(region['display_end_us'])):
+                errors.append('微批显示越过 PP 收发边界：'+event['event_id'])
     # Annotations must be backed by the actual displayed device events and retain
     # independent checkpoint identities, even when their parent b is clipped.
     marker_checks=0

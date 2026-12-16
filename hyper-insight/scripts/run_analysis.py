@@ -16,6 +16,7 @@ import time
 
 from assemble_report import assemble
 from flat_export import identify_export, prepare_export
+from offline_checks import evaluate
 from report_lock import output_lock
 from verify_package import verify
 from worker_budget import choose as choose_workers
@@ -42,16 +43,22 @@ def write_json(path,value):
 
 def input_helper():
     spec=importlib.util.spec_from_file_location('_hyperinsight_input_support',FEATURES['overview'][1].parent/'workflow_support.py')
+    if spec is None or spec.loader is None:
+        raise ImportError('无法加载输入校验模块 workflow_support.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
 
 
-def run_child(command,log_path):
+def run_child(command,log_path,evidence=None):
     started=time.perf_counter()
     with Path(log_path).open('w',encoding='utf-8') as log:
-        process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1,env={**os.environ,'PYTHONUNBUFFERED':'1','PYTHONDONTWRITEBYTECODE':'1'})
+        environment={**os.environ,'PYTHONUNBUFFERED':'1','PYTHONDONTWRITEBYTECODE':'1'}
+        environment['HYPERINSIGHT_RUN_EVIDENCE']=str(evidence) if evidence else ''
+        process=subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',bufsize=1,env=environment)
         try:
-            for line in process.stdout:
-                log.write(line);log.flush();print(line,end='',flush=True)
+            assert process.stdout is not None
+            with process.stdout as stream:
+                for line in stream:
+                    log.write(line);log.flush();print(line,end='',flush=True)
             code=process.wait()
         except BaseException:
             process.terminate()
@@ -95,6 +102,15 @@ def summarize(out,report):
         lines.append(f'| {feature["title"]} | {feature["status"]} | {feature.get("mode","未知")} | {feature["wall_seconds"]:.3f} |')
     if report.get('warnings'):
         lines.extend(['', '## 执行告警', '', *(f'- WARNING {warning}' for warning in report['warnings'])])
+    if report.get('offline_checks'):
+        checks = report['offline_checks']
+        lines.extend(['', '## 离线验收', '完整性与证据状态：' + checks['status'], *checks['notes']])
+        if checks['actions']:
+            lines.extend(['', '### 限制及补证方法', *('- ' + item for item in checks['actions'])])
+    if report.get('error'):
+        lines.extend(['', '失败原因：' + report['error']])
+    if report.get('evidence_notes'):
+        lines.extend(['','## 信息来源与边界', *report['evidence_notes']])
     for feature in report['features']:
         lines+=['',f'## {feature["title"]}',f'执行摘要：{feature["summary"]}',f'详细状态：{feature["workflow"]}']
         for missing in feature.get('limitations',[]):lines.append('- '+missing)
@@ -112,6 +128,9 @@ def main(argv=None):
     parser.add_argument('--agent-cli',metavar='local|web|auto|codex|PATH',help='local 使用本机 Codex 或 Claude Code')
     parser.add_argument('--port',type=int,default=8771,help='独立在线分析服务的本地端口')
     parser.add_argument('--source-root',type=Path,help='显式授权 Codex 检索的训练源码目录')
+    parser.add_argument('--training-source',type=Path,action='append',default=[],help='只读训练 .py 或 .sh，可重复；逐文件核对运行目录 source.sha256')
+    parser.add_argument('--launch-script',type=Path,help='只读启动脚本，静态解析其中引用的配置')
+    parser.add_argument('--framework',choices=['auto','hyper-parallel','xy-train'],default='auto')
     parser.add_argument('--analysis-skill',action='append',default=[],metavar='NAME=SKILL.md')
     parser.add_argument('--features',choices=['all',*FEATURES],default='all')
     parser.add_argument('--log-dir',type=Path);parser.add_argument('--step');parser.add_argument('--workers',type=int,help='手动指定逐卡并发；默认按CPU、内存、实采卡数自动选择，最多8')
@@ -121,6 +140,13 @@ def main(argv=None):
     mode=parser.add_mutually_exclusive_group();mode.add_argument('--render-only',action='store_true');mode.add_argument('--validate-only',action='store_true')
     parser.add_argument('--browser-check',action='store_true');parser.add_argument('--refresh',action='store_true');parser.add_argument('--reindex',action='store_true')
     args=parser.parse_args(argv)
+    if args.launch_script:
+        if args.launch_script.suffix!='.sh':parser.error('--launch-script 只接受 .sh')
+        args.training_source.append(args.launch_script)
+    if args.framework!='auto' and (args.render_only or args.validate_only or args.features=='operator'):
+        parser.error('--framework 仅用于重新分析总览或时间轴')
+    if args.training_source and (args.render_only or args.validate_only or args.features=='operator'):
+        parser.error('--training-source 需要正常解析总览或时间轴')
     if (args.source_root or args.analysis_skill) and args.agent_cli not in ('auto','codex','web'):
         parser.error('源码和 Skill 授权仅适用于 Codex Agent')
     if args.agent_cli is not None and (args.validate_only or args.features not in ('all','parallel') or not 1<=args.port<=65535):
@@ -141,7 +167,8 @@ def main(argv=None):
     if args.features == 'all' and cached_mode and not (out/'operator/report.json').exists():
         selected.remove('operator')
     operator_only = selected == ['operator']
-    utility = None if operator_only else input_helper()
+    if not operator_only:
+        utility = input_helper()
     probe=None
     flat=None
     state_path=out/'.input'/'flat_export.json'
@@ -204,6 +231,9 @@ def main(argv=None):
         # Protect prior reports across skill renames using their recorded input.
         if previous.get('input', {}).get('profiling') not in (None, canonical):
             parser.error('该输出目录已绑定另一个profiling；请为本次输入使用独立输出目录')
+        if not cached_mode and not previous and args.agent_cli is None:
+            print(json.dumps({'event':'ai_choice_reminder','default':'offline',
+                'message':'如尚未确认，请询问：本次是否开启 AI 分析？可选仅离线报告、当前对话 AI 复核、网页 AI 问答。未授权仅离线执行。'}, ensure_ascii=False),flush=True)
         analysis_input=args.profiling
         if flat and not cached_mode:
             try:
@@ -245,6 +275,20 @@ def main(argv=None):
                     warning='共享索引未完成，各功能将继续读取可用数据。详见 ingest.log。'
                     report.setdefault('warnings',[]).append(warning)
                     print(f'WARNING {warning}',file=sys.stderr,flush=True)
+            evidence_path=out/'run_evidence.json'
+            evidence={}
+            if cached_mode and previous.get('run_evidence') and evidence_path.exists():
+                evidence=read_json(evidence_path)
+            elif probe and not operator_only and not cached_mode:
+                from hyper_evidence import prepare
+                sys.path.append(str(FEATURES['parallel'][1].parent))
+                evidence=prepare(probe,out,args.training_source,log_dir,args.framework)
+                if args.training_source and not evidence:
+                    raise ValueError('缺少可核对的采集元数据或 trace，未采用外部源码。')
+                write_json(evidence_path,evidence)
+            if evidence:
+                report['run_evidence']=evidence_path.name
+                if evidence['warnings']:report.setdefault('warnings',[]).extend(evidence['warnings'])
             for key in selected:
                 title,entry=FEATURES[key];feature_out=out/key
                 feature_html=feature_out/'report.html'
@@ -269,7 +313,7 @@ def main(argv=None):
                         if args.reindex:command+=['--reindex']
                     if args.browser_check:command+=['--browser-check']
                 print(json.dumps({'feature':key,'event':'start','output':str(feature_out)},ensure_ascii=False),flush=True)
-                code,elapsed=run_child(command,out/f'{key}.log')
+                code,elapsed=run_child(command,out/f'{key}.log',evidence_path if evidence and key!='operator' else None)
                 if code==0 and args.render_only and args.browser_check:
                     check=[sys.executable,'-c','import sys; sys.path.insert(0,sys.argv[1]); from browser_check import check_html; print(check_html(sys.argv[2],sys.argv[3]))',str(entry.parent),str(feature_html),str(feature_out)]
                     extra_code,extra_time=run_child(check,out/f'{key}_browser.log');code=extra_code;elapsed+=extra_time
@@ -293,13 +337,26 @@ def main(argv=None):
                         report.setdefault('warnings', []).extend(report['consistency_warnings'])
                 aliases={out:'analysis-result'}
                 if canonical:
-                    source=Path(canonical)
-                    display_name=source.name
-                    aliases[source]=display_name
+                    source_path=Path(canonical)
+                    display_name=source_path.name
+                    aliases[source_path]=display_name
                     if flat_state and flat_state['source']==canonical:
                         aliases[Path(flat_state['analysis_input'])]=display_name
                 if source_logs:aliases.setdefault(Path(source_logs),'training-logs')
-                report['assembly']=assemble(rendered_pages,html,aliases=aliases)
+                if evidence:
+                    from hyper_evidence import describe
+                    from evidence_ledger import publish
+                    ledger=publish(evidence,out,rendered_pages,write_json)
+                    report['evidence_notes']=describe(evidence,out,rendered_pages)
+                    for state,title in [('confirmed','Profiling 可确认'),('confirmed','依赖外部材料'),('candidate','仅候选'),('conflict','证据冲突'),('unknown','尚未确认')]:
+                        keys=[key for key,item in ledger.items() if not key.startswith('rank.') and item['status']==state and (state!='confirmed' or item['requires_external_data']==(title=='依赖外部材料'))]
+                        if keys:report['evidence_notes'].append(title+'：'+'、'.join(keys))
+                def audit(integrity, timeline):
+                    report['offline_checks'] = evaluate(out, report, integrity, timeline)
+
+                report['assembly']=assemble(rendered_pages,html,aliases=aliases,audit=audit)
+                report['offline_checks']['html_sha256'] = report['assembly']['sha256']
+                write_json(out/'offline_checks.json', report['offline_checks'])
                 print(json.dumps({'event':'assembled',**report['assembly']},ensure_ascii=False),flush=True)
             report['rendered']=bool(rendered_pages)
         except KeyboardInterrupt:
@@ -307,7 +364,7 @@ def main(argv=None):
         except Exception as exc:
             report.update(status='error',error=str(exc),agent_required=True,wall_seconds=round(time.perf_counter()-started,3));summarize(out,report);print(str(exc),file=sys.stderr);return 2
         failed=any(item['returncode'] for item in report['features'])
-        report.update(status='error' if all(item['returncode'] for item in report['features']) else 'partial' if failed or report.get('warnings') or any(item['status']=='partial' for item in report['features']) else 'complete',
+        report.update(status='error' if all(item['returncode'] for item in report['features']) else 'partial' if failed or report.get('warnings') or report.get('offline_checks',{}).get('status')=='partial' or any(item['status']=='partial' for item in report['features']) else 'complete',
             agent_required=failed,wall_seconds=round(time.perf_counter()-started,3),html_exists=html.is_file(),rendered=bool(rendered_pages))
         summarize(out,report);print(json.dumps({'status':report['status'],'html':str(html),'workflow':str(out/'workflow.json'),'summary':str(out/'summary.md')},ensure_ascii=False))
     if args.agent_cli is not None and not failed and report['rendered']:
@@ -315,7 +372,7 @@ def main(argv=None):
         if work_dir:
             extra.extend(['--work-dir', str(work_dir)])
         for entry in args.analysis_skill:
-            extra.extend(['--analysis-skill',entry])
+            extra.extend(['--analysis-skill',str(entry)])
         if os.name != 'nt':
             extra.extend(['--state-dir', str(out/'.hyperinsight')])
         elif args.agent_cli in ('auto', 'local', 'codex'):

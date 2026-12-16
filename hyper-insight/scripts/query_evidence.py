@@ -33,7 +33,7 @@ def attach_details(result, directory):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, required=True, help='统一入口的输出根目录')
-    parser.add_argument('--feature', choices=['overview', 'parallel'], default='parallel')
+    parser.add_argument('--feature', choices=['overview', 'parallel','review'], default='parallel')
     parser.add_argument('--rank', type=int, action='append')
     parser.add_argument('--group', action='append')
     parser.add_argument('--name')
@@ -53,6 +53,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.limit <= 1000:
         parser.error('limit应为1～1000')
+    if args.feature=='review':
+        queue=json.loads((args.output_dir/'review_queue.json').read_text(encoding='utf-8'))['items']
+        selected=[item for item in queue if not args.name or args.name in item['field']]
+        text=json.dumps(dict(total=len(selected),items=selected[:args.limit]),ensure_ascii=False,indent=2)
+        if args.output:args.output.write_text(text+'\n',encoding='utf-8')
+        else:print(text)
+        return 0
     try:
         bounds = [Decimal(value) if value is not None else None
                   for value in (args.start_us, args.end_us)]

@@ -18,11 +18,12 @@ def verify(check_hashes=False, full_skill=False):
         extra = manifest.get('skill_files', [])
         required = {'SKILL.md', 'README.md', 'references/assistant.md', 'references/commands.md',
                     'scripts/requirements-web.txt', 'scripts/check_agent.py', 'scripts/check_topology.py',
-                    'scripts/features/parallel/script/check_rules.cjs'}
+                    'scripts/features/parallel/script/check_rules.cjs', 'scripts/check_offline.py',
+                    'scripts/features/parallel/script/check_rank_groups.cjs'}
         for missing in sorted(required.difference(row['packaged'] for row in extra)):
             errors.append('完整 Skill 清单缺项：' + missing)
         rows.extend(extra)
-    required_runtime = {'scripts/agent_setup.py','scripts/analysis_evidence.py','scripts/serve_analysis.py',
+    required_runtime = {'scripts/offline_checks.py','scripts/agent_setup.py','scripts/analysis_evidence.py','scripts/serve_analysis.py',
                         'scripts/analysis_cli.py','scripts/local_agents.py','scripts/features/parallel/script/balance_rules.js'}
     for missing in sorted(required_runtime.difference(row['packaged'] for row in manifest['files'])):
         errors.append('运行清单缺项：' + missing)

@@ -55,7 +55,8 @@ def validate(report):
 
 
 def render(report, html):
-    data = json.dumps(report['cards'], ensure_ascii=False, separators=(',', ':')).encode()
+    cards = [dict(card, source=f'来源 {index}') for index, card in enumerate(report['cards'], 1)]
+    data = json.dumps(cards, ensure_ascii=False, separators=(',', ':')).encode()
     payload = base64.b64encode(gzip.compress(data, mtime=0)).decode('ascii')
     template = (HERE / 'operator_details.html').read_text(encoding='utf-8')
     script = (HERE / 'operator_details.js').read_text(encoding='utf-8')
