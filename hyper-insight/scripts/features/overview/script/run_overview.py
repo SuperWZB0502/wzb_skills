@@ -53,6 +53,9 @@ def run(argv=None):
             probe['issues'] += [{'rank':r['rank'],'reason':'缺少step_trace_time.csv，该卡未伪造统计'} for r in probe['ranks'] if r not in good]
             if not good:raise InputProblem('没有可用step_trace_time.csv，先导出TEXT统计表。')
             options={'step':a.step,'grad_ar_mode':a.grad_ar_mode,'domain_roles':load_json(a.domain_roles) if a.domain_roles else {}}
+            sys.path.append(str(FEATURE.parents[1]))
+            from hyper_evidence import current
+            options['run_evidence']=digest(current())
             states=input_states(probe,[str(a.domain_roles)] if a.domain_roles else []);key=digest({'inputs':states,'options':options,'code':code_key(FEATURE/'script',CORE)})
             hit=not a.refresh and previous.get('analysis_key')==key and outputs_match(previous.get('output_states',[]))
             mode='cache_hit' if hit else 'generated'

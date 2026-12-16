@@ -20,7 +20,8 @@ def model_evidence(profiling, log_dir=None):
     path = (Path(log_dir) if log_dir else Path(profiling).parent/'run_log')/'worker_0.log'
     wanted = set(FIELDS.values()) | {'use_tp_pp_dp_mapping','moe_tp_extend_ep','moe_hierarchical_alltoallv',
               'num_layer_list','num_layers','recompute_num_layers','recompute_method',
-              'virtual_pipeline_model_parallel_size','pipeline_model_parallel_split_rank', 'reduce_recompute_for_last_chunk'}
+              'virtual_pipeline_model_parallel_size','pipeline_model_parallel_split_rank', 'reduce_recompute_for_last_chunk',
+              'context_parallel_algo','use_cp_send_recv_overlap'}
     values, sources, logged = {}, {}, {}
     if path.is_file():
         for number, line in enumerate(path.read_text(errors='replace').splitlines(), 1):
@@ -86,7 +87,7 @@ def construction_schedule(config):
     add('tp','TP',base('tp'))
     split=config.get('split_rank')
     for members in base('pp'):
-        add('pp','PP',[members])
+        add('pp','PP',[members],config.get('pp_gloo',False))
         embedding=list(dict.fromkeys([members[0], *([members[split]] if split is not None else []), members[-1]]))
         position=list(dict.fromkeys([members[0], *([members[split]] if split is not None else [])]))
         add('embedding',None,[embedding]);add('position_embedding',None,[position])
@@ -105,7 +106,7 @@ def construction_schedule(config):
     world=config['TP']*config['CP']*config['DP']*config['PP'];stride=world//config['PP']
     # CP overlap/ring and hierarchical MoE may create additional groups here.
     # They must not invalidate the already corroborated core initialization.
-    if config['CP']==1 and not config.get('post_groups_possible',False):
+    if not config.get('post_groups_possible',False) and (config['CP']==1 or config.get('pp_gloo')):
         add('pp_new_stream','PP',[list(range(i,world,stride)) for i in range(stride)])
     return schedule, count
 
@@ -126,8 +127,23 @@ def initialization_roles(rows, profiling, evidence):
     config['post_groups_possible']=config['CP']>1 or logs.get('moe_hierarchical_alltoallv') is not False
     if any(field in logs and logs[field]!=config[key] for key,field in FIELDS.items()):
         return {},dict(audit,reason='metadata and logged parallel degrees conflict')
-    try:schedule,limit=construction_schedule(config)
-    except (ValueError,KeyError,IndexError):return mapping,audit
+    matches=[]
+    for pp_gloo in (False,True):
+        candidate=dict(config,pp_gloo=pp_gloo)
+        if pp_gloo and logs.get('context_parallel_algo')=='ulysses_cp_algo' and logs.get('use_cp_send_recv_overlap') is False and logs.get('moe_hierarchical_alltoallv') is False:
+            candidate['post_groups_possible']=False
+        try:schedule,limit=construction_schedule(candidate)
+        except (ValueError,KeyError,IndexError):continue
+        mapping, audit = match_schedule(rows, evidence, candidate, schedule, limit)
+        if mapping:matches.append((mapping,audit))
+    if len(matches)==1:return matches[0]
+    if len(matches)>1:return {},dict(status='unavailable',reason='multiple initialization schedules match')
+    return {},audit
+
+
+def match_schedule(rows, evidence, config, schedule, limit):
+    audit={'status':'unavailable'}
+    mapping={}
     families=set();checked={};conflicts=[]
     for row in rows:
         for identity,group in row['metadata'].get('parallel_group_info',{}).items():
@@ -140,7 +156,7 @@ def initialization_roles(rows, profiling, evidence):
     if conflicts or len(families)<4 or not {'tp','pp'}<=families:
         return {},dict(audit,reason='initialization fingerprint not uniquely corroborated',conflicts=conflicts,families=sorted(families))
     # Printed membership lists corroborate the coordinate generator independently.
-    for key,family in [('tp','tp'),('pp','pp'),('dp_with_cp','dp_cp'),('tp_extend_ep','tp_exp'),('dp_modulo_ep','dp_modulo_exp')]:
+    for key,family in [('tp','tp'),('pp','pp'),('cp','cp'),('ep','ep'),('dp','dp'),('dp_with_cp','dp_cp'),('tp_extend_ep','tp_exp'),('dp_modulo_ep','dp_modulo_exp')]:
         actual=evidence['logged_groups'].get(key)
         expected=[entry['members'] for entry in schedule.values() if entry['family']==family]
         if actual is not None and actual!=expected:

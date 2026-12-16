@@ -10,8 +10,11 @@ import re
 
 D=Decimal
 GROUP=re.compile(r'^(?:\d+:)?Group (.+) Communication$')
-PHASE=re.compile(r'(?:^|/)pipeline_parallel/schedules\.py\(\d+\):(forward_step|backward_step)$')
+PHASE=re.compile(r'(?:^|/)pipeline_parallel/schedules\.py\(\d+\):\s*(forward_step|backward_step)$')
+BATCH_CALL=re.compile(r'(?:^|/)(?:pipeline_parallel/p2p_communication\.py\(\d+\):\s*(?:send_forward(?:_recv_backward)?|send_backward(?:_recv_forward)?|recv_forward|recv_backward)|distributed\.py\(\d+\):\s*batch_isend_irecv)$')
 PROFILE_PHASE={'hy106.phase.fwd':'f','hy106.phase.bwd':'b'}
+MICRO_PHASE=re.compile(r'(?:[\w.-]+\.)?(forward|backward|fwd|bwd)[.:_](?:micro(?:batch)?[._:]?)?(\d+)$',re.I)
+TRAINING_MARK=re.compile(r'(?:[\w.-]+\.)?(?:step\.\d+|optimizer|layer\.\d+|[FR]\.micro\.\d+)|Optimizer\.step#\w+\.step|(?:.*[/\\])?checkpoint\.py\(\d+\):\s*(?:unpack_hook|recompute_fn)')
 INVALID_RANK=2**32-1
 COLLECTIVE=re.compile(r'(?:allreduce|allgather|reducescatter|alltoall|broadcast|barrier|gather|scatter)$',re.I)
 
@@ -60,6 +63,8 @@ class Collector:
     def __init__(self):
         self.processes={};self.threads={};self.sort_order={};self.order={}
         self.phase_candidates=[];self.scheduler=[];self.compute=[];self.tasks=[];self.protocol_tasks=[]
+        self.training_marks=[]
+        self.frameworks=set()
 
     def feed(self,event,ordinal):
         ph=event.get('ph');name=str(event.get('name',''));pid=str(event.get('pid',''));tid=str(event.get('tid',''))
@@ -73,9 +78,20 @@ class Collector:
                 except (KeyError,TypeError,ValueError):pass
             return
         if ph!='X':return
+        observed=name.startswith('Python::PythonObserved::')
+        if observed:name=name.removeprefix('Python::PythonObserved::')
+        if 'hyper_parallel/core/' in name:self.frameworks.add('hyper-parallel')
+        if 'msadapter/' in name or 'mindspeed_llm/' in name:self.frameworks.add('xy-runtime')
+        if 'pipeline_parallel/schedules.py' in name:self.frameworks.add('megatron')
         phase=PHASE.search(name)
-        profile_phase=PROFILE_PHASE.get(name) if event.get('cat')=='cpu_op' else None
-        if phase or profile_phase:
+        profile_phase=PROFILE_PHASE.get(name) if observed or event.get('cat')=='cpu_op' else None
+        numbered=MICRO_PHASE.fullmatch(name) if observed or event.get('cat')=='cpu_op' else None
+        if (observed or event.get('cat') in ('cpu_op','python_function')) and (TRAINING_MARK.fullmatch(name) or BATCH_CALL.search(name)):
+            span=_time(event)
+            if span:
+                self.training_marks.append(dict(name=name,ordinal=ordinal,pid=pid,tid=tid,
+                    begin=str(span[0]),end=str(span[1]),category='PythonObserved' if observed else event['cat']))
+        if phase or profile_phase or numbered:
             span=_time(event)
             if span:
                 args=event.get('args') or {};micro=None
@@ -83,7 +99,10 @@ class Collector:
                     if re.sub('[^a-z0-9]','',str(key).lower()) in {'microbatchid','microbatch','microbatchindex','microid'}:
                         try:micro=int(value)
                         except (ValueError,TypeError):pass
-                kind=profile_phase or ('f' if phase.group(1)=='forward_step' else 'b')
+                if numbered:
+                    micro=int(numbered[2]);kind=numbered[1][0].lower()
+                else:
+                    kind=profile_phase or ('f' if phase.group(1)=='forward_step' else 'b')
                 self.phase_candidates.append({'kind':kind,
                     'absolute_start_us':str(span[0]),'duration_us':str(span[1]-span[0]),'source_name':name,
                     'source_ordinal':ordinal,'explicit_micro':micro})
@@ -139,7 +158,25 @@ class Collector:
             if identity in seen:continue
             seen.add(identity);item=dict(raw);item['step']=step_for(D(item['absolute_start_us']),steps);phases.append(item)
         computing=merge([span for pid,span in self.compute if self.processes.get(pid)=='overlap analysis'])
-        return {'phases':phases,'noninterleaved_steps':sorted({step_for(a,steps) for a,b in self.scheduler}),
+        for step in {item['step'] for item in phases}:
+            local=[item for item in phases if item['step']==step]
+            numbered=[item for item in local if MICRO_PHASE.fullmatch(item['source_name'])]
+            if numbered:
+                for call in local:
+                    if call in numbered:continue
+                    adjacent=[item for item in numbered if item['kind']==call['kind'] and
+                              max(D(item['absolute_start_us']),D(call['absolute_start_us'])) <
+                              min(D(item['absolute_start_us'])+D(item['duration_us']),D(call['absolute_start_us'])+D(call['duration_us']))]
+                    if len(adjacent)==1:phases.remove(call)
+                continue
+            wrappers=[item for item in local if item['source_name'] in PROFILE_PHASE]
+            calls=[item for item in local if PHASE.search(item['source_name'])]
+            if wrappers and calls and all(any(wrapper['kind']==call['kind'] and
+                    D(wrapper['absolute_start_us'])<=D(call['absolute_start_us']) and
+                    D(call['absolute_start_us'])+D(call['duration_us'])<=D(wrapper['absolute_start_us'])+D(wrapper['duration_us'])
+                    for call in calls) for wrapper in wrappers):
+                phases=[item for item in phases if item not in wrappers]
+        return {'phases':phases,'training_marks':self.training_marks,'frameworks':sorted(self.frameworks),'noninterleaved_steps':sorted({step_for(a,steps) for a,b in self.scheduler}),
                 'compute_ranges':[[str(a),str(b)] for a,b in computing],'peer_tasks':tasks,'protocol_tasks':protocol,
                 'basis':'trace Python scheduler phases + Overlap Analysis Computing + Plane src/dst'}
 
@@ -229,6 +266,10 @@ def add_transfers(report,cache):
                 matches=[e for e in by_rank.get(rank,[]) if not e.get('transfer_note') and contains(e,task)]
                 if len(matches)!=1:continue
                 source_op=matches[0]
+                if 'batchsendrecv' in source_op.get('op_type','').lower() and task.get('link_type')=='HCCS_SW' and 'megatron' in raw.get('frameworks',[]):
+                    continue
+                if source_op.get('op_type','').lower() in ('hcom_receive','hccl_receive','hcom_send','hccl_send') and 'hyper-parallel' in cache[rank].get('frameworks',[]):
+                    continue
                 add(source_op,peer,task,rank,source_op)
                 if peer['direction']!='send' or not task['name'].lower().startswith('rdma'):continue
                 remote=peer['peer_rank'];receive_candidates=[]
@@ -313,6 +354,9 @@ def enrich_report(report,ranks):
                 phase_stats[str(rank)+':'+step]=counts
                 explicit=[p['explicit_micro'] for p in values if p.get('explicit_micro') is not None]
                 offset=1 if explicit and min(explicit)==0 else 0
+                if explicit and any(sorted(p['explicit_micro']+offset for p in values if p['kind']==direction and p.get('explicit_micro') is not None)!=list(range(1,counts['f']+1)) for direction in ('f','b')):
+                    warnings.append(f'Rank {rank} Step {step} 的微批编号重复、不连续或前反向不配对，跳过编号。')
+                    continue
                 ordinal={'f':0,'b':0}
                 for phase in values:
                     kind=phase['kind'];ordinal[kind]+=1
@@ -323,23 +367,33 @@ def enrich_report(report,ranks):
                         warnings.append(f'Rank {rank} Step {step} 的micro顺序缺少可验证依据，未补编号');continue
                     begin=D(phase['absolute_start_us']);end=begin+D(phase['duration_us'])
                     segments=subtract(intersection(compute,begin,end),masked)
-                    if not segments:continue
                     white=subtract([[begin,end]],masked)
                     candidates=[]
                     for left,right in white:
                         actual=intersection(segments,left,right)
                         if actual:candidates.append((sum((b-a for a,b in actual),D(0)),actual[0][0],actual[-1][1]))
-                    _,display_begin,display_end=max(candidates,key=lambda item:item[0])
+                    _,display_begin,display_end=max(candidates,key=lambda item:item[0],default=(0,begin,end))
                     relative=[{'start_us':str(a-origin),'end_us':str(b-origin)} for a,b in segments]
+                    numbered=MICRO_PHASE.fullmatch(phase.get('source_name',''))
+                    framework_display=bool(numbered or not segments or any(
+                        re.search(r'(?:^|\.)[FR]\.micro\.\d+$',mark['name']) and begin<=D(mark['begin'])<D(mark['end'])<=end
+                        for mark in raw.get('training_marks',[])))
+                    if framework_display:
+                        display_begin,display_end=begin,end
                     regions.append({'region_id':f'{group["group_id"]}:{rank}:{step}:{kind}:{micro}',
                         'group_id':group['group_id'],'rank':rank,'stage':stage,'step':step,'micro':micro,'phase':kind,'label':str(micro)+kind,
-                        'start_us':str(segments[0][0]-origin),'end_us':str(segments[-1][1]-origin),
+                        'start_us':str((segments[0][0] if segments else begin)-origin),'end_us':str((segments[-1][1] if segments else end)-origin),
                         'display_start_us':str(display_begin-origin),'display_end_us':str(display_end-origin),
-                        'display_basis':'通信扣除后的连续白区间中，实际计算覆盖量最大的一段；显示为单个调度示意块',
+                        'display_basis':'微批框架区间，不代表设备连续计算' if framework_display else '通信扣除后的连续白区间中，实际计算覆盖量最大的一段',
                         'segments':relative,'duration_us':str(sum((b-a for a,b in segments),D(0))),
                         'framework_start_us':str(begin-origin),'framework_end_us':str(end-origin),
                         'source_name':phase.get('source_name'),'source_ordinal':phase.get('source_ordinal'),
-                        'basis':'device_compute ∩ framework_phase − selected_group_communication；'+basis})
+                        'basis':('device_compute ∩ framework_phase − selected_group_communication；' if segments else '仅框架区间；')+basis})
+                    if kind=='f':
+                        regions[-1]['recorded_layers']=[dict(number=int(mark['name'].split('.')[-1]),
+                            start_us=str(D(mark['begin'])-origin),end_us=str(D(mark['end'])-origin),ordinal=mark['ordinal'])
+                            for mark in raw.get('training_marks',[]) if re.search(r'(?:^|\.)layer\.\d+$',mark['name']) and '.teacher.' not in mark['name']
+                            and begin<=D(mark['begin'])<D(mark['end'])<=end]
     add_profile_phases(report,cache,origin,regions,phase_stats)
     report['compute_regions']=regions;report['enrichment_warnings']=sorted(set(warnings))
     report['enrichment_stats']={'compute_regions':len(regions),'compute_segments':sum(len(r['segments']) for r in regions),

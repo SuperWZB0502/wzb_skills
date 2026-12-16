@@ -756,8 +756,9 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
     if stack_reference and stack_reference.resolve() == reference_path.resolve():
         raise ValueError('请从独立的参考采集输出目录提供 --stack-reference')
     external = read_reference(stack_reference) if stack_reference else None
-    local_reference = {'schema_version': REFERENCE_VERSION, 'sequences': [], 'stacks': {}}
-    sequence_counts = Counter()
+    local_reference: dict = {'schema_version': REFERENCE_VERSION, 'sequences': [], 'stacks': {}}
+    phase_candidates = []
+    sequence_counts: Counter[str] = Counter()
     stage_map = {int(e['rank']): e.get('pp_stage', e.get('stage')) for e in pp_report.get('events', [])}
     for g in pp_report.get('groups', []):
         if g.get('kind') == 'pp':
@@ -766,7 +767,7 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
     for row in ranks:
         if row.get('metadata',{}).get('distributed_args',{}).get('pipeline_model_parallel_size')==1:stage_map.setdefault(int(row['rank']),0)
     sources_by_rank = {int(s['rank']): s for s in pp_report.get('sources', []) if 'rank' in s}
-    result = {'schema_version': VERSION, 'time_origin_us': str(origin), 'time_unit': 'us',
+    result: dict = {'schema_version': VERSION, 'time_origin_us': str(origin), 'time_unit': 'us',
         'events': [], 'stacks': {}, 'communication_stacks': {}, 'micro_stacks': {}, 'rank_info': {},
         'sources': [], 'notes': ['计算泳道只选真实Ascend Hardware主计算stream；Copy保留所有真实hardware stream上的内存操作。',
             '未掩盖通信和 Free 直接提取 Overlap Analysis 原始区间。',
@@ -805,6 +806,7 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
             local_reference['sequences'].extend(sequences)
             local_reference['stacks'].update(stacks)
             sequence_counts.update(matched)
+            phase_candidates.extend(data['phase_candidates'])
             result['events'].extend(data['events']); result['stacks'].update(data['stacks'])
             result['communication_stacks'].update(data['communication_stacks']); result['micro_stacks'].update(data['micro_stacks'])
             result['rank_info'][str(rank)] = data['rank_info']
@@ -827,6 +829,7 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
     _write_json(output_dir / 'streams/report.json', result)
     _write_json(output_dir / 'streams/stack_table.json', result['stacks'])
     _write_json(reference_path, local_reference)
+    _write_json(output_dir / 'phase_candidates.json', phase_candidates)
     with (output_dir / 'streams/events.csv').open('w', encoding='utf-8-sig', newline='') as stream:
         fields = ['event_id', 'kind', 'rank', 'stage', 'step', 'pid', 'tid', 'name', 'start_us', 'duration_us', 'end_us', 'stack_status', 'stack_id']
         writer = csv.DictWriter(stream, fields, extrasaction='ignore'); writer.writeheader(); writer.writerows(result['events'])

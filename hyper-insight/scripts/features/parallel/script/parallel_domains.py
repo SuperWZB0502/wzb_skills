@@ -44,7 +44,7 @@ def _csv(path, rows, fields):
                              else value for key, value in row.items()})
 
 
-def _normal_overrides(overrides):
+def _normal_overrides(overrides: dict | None) -> dict:
     result = dict((overrides or {}).get('communication_group_roles', overrides or {}))
     for identity, role in result.items():
         if role not in (*DOMAINS, 'PP', 'GLOBAL', 'unresolved'):
@@ -140,6 +140,32 @@ def resolve_topology(profiling, rows, training, log_dir=None):
             roles[identity] = next(iter(labels))
         elif identity in constructed:
             roles[identity] = constructed[identity]['domain']
+    from hyper_evidence import current, mesh
+    explicit = current() or mesh(normalized)
+    logged = explicit.get('log_groups',{})
+    for identity, entry in constructed.items():
+        axis=entry['domain'].lower()
+        if logged and axis in ('pp','tp','cp','ep','dp') and any(logged.get(str(rank),{}).get(axis)!=entry['members'] for rank in entry['members']):
+            roles[identity]='unresolved'
+            audit['status']='partial'
+            warnings.append(f'{axis} 初始化指纹与运行日志成员或顺序冲突。')
+    if explicit.get('roles') and not training['conflicts']:
+        accepted = {}
+        for identity, detail in explicit['roles'].items():
+            if identity in roles and roles[identity] != detail['domain']:
+                roles[identity] = 'unresolved'
+                warnings.append('显式网格和已有通信域冲突，保留未确认。')
+                continue
+            accepted[identity] = detail
+            roles[identity] = detail['domain']
+        for row in normalized:
+            groups = dict(row['metadata'].get('parallel_group_info', {}))
+            for identity, detail in accepted.items():
+                if detail['domain'] == 'PP' and row['rank'] in detail['members']:
+                    groups[identity] = dict(groups.get(identity, {}), global_ranks=detail['members'], pg_name='pp')
+            row['metadata']['parallel_group_info'] = groups
+        audit = {'status':'verified' if len(accepted)==explicit['profile']['active_groups'] else 'partial',
+                 'source':'distributed_args.groups + Group Communication', 'roles':accepted, 'profile':explicit['profile']}
     return normalized, {'roles':roles, 'initialization':audit, 'warnings':warnings}
 
 
@@ -389,6 +415,7 @@ def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
                 if group_id in initialization and role == initialization[group_id]['domain']:
                     reason = initialization[group_id]['reason']
                     group['domain_aliases'] = initialization[group_id].get('domain_aliases', [])
+                    group['mesh_axes'] = initialization[group_id].get('axes', [])
                 if role == 'GLOBAL':
                     _, reason = validate_global_members(members, sizes['GLOBAL'], 'explicit world name')
             else:
@@ -458,10 +485,10 @@ def build_domain_reports(profiling: Path, ranks: list[dict], pp_report: dict,
         if len(sizes_seen)==1:
             size=next(iter(sizes_seen))
             group['observed_rank_size']=size
-            candidates=candidate_axes(meshes,group['observed_on_ranks'],size,group['members'])
-            if candidates:
-                group['mesh_candidates']=[{'axis':axis,'domain':domain} for axis,domain in candidates]
-                reasons.append('DeviceMesh 候选轴：'+', '.join(axis for axis,_ in candidates))
+            axes=candidate_axes(meshes,group['observed_on_ranks'],size,group['members'])
+            if axes:
+                group['mesh_candidates']=[{'axis':axis,'domain':domain} for axis,domain in axes]
+                reasons.append('DeviceMesh 候选轴：'+', '.join(axis for axis,_ in axes))
             if mesh_single_stage and not role_evidence[group_id] and usages:
                 supported=corroborated_axis(meshes,group,size,usages)
                 if supported:

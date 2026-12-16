@@ -38,9 +38,11 @@ def analyze(output_dir):
     for rank,step in sorted(set(expected)|set(observed)):
         scope=(rank,step);raw=observed[scope];target=expected.get(scope);cut=clipped[scope] if scope in bounds else None
         reason='missing_source_csv' if target is None else 'missing_step_bounds' if cut is None else 'exact' if raw==target else 'step_boundary_clipping' if cut==target else 'unexplained_difference'
+        if reason=='unexplained_difference' and target is not None and cut is not None and min(abs(raw-target),abs(cut-target))<D('0.0005'):
+            reason='sub_ns_rounding'
         if scope not in observed and target not in (None,D(0)):reason='missing_overlap_free'
         checks.append({'rank':rank,'step':step,'overlap_free_us':str(raw),'step_clipped_free_us':str(cut) if cut is not None else None,'csv_free_us':str(target) if target is not None else None,
-            'difference_us':str(raw-target) if target is not None else None,'explanation':reason,'passed':target is not None and (raw==target or cut==target),'crossing_events':examples[scope]})
+            'difference_us':str(raw-target) if target is not None else None,'explanation':reason,'passed':reason in ('exact','step_boundary_clipping','sub_ns_rounding'),'crossing_events':examples[scope]})
     result={'status':'complete' if checks and all(c['passed'] for c in checks if c['step']!='unassigned') else 'partial','checks':checks,'policy':'图表保留原始完整Overlap色块；仅对比CSV时按各卡Step裁剪，不改写原始事件。'}
     write_json(out/'free_boundaries.json',result);return result
 if __name__=='__main__':

@@ -8,6 +8,7 @@ import argparse
 import base64
 import gzip
 import hashlib
+import io
 from html import escape
 import json
 import os
@@ -23,8 +24,90 @@ SECTIONS = {
     'operator': ('<!-- MSINSIGHT:operator-details:START -->', '<!-- MSINSIGHT:operator-details:END -->'),
 }
 PAYLOAD = re.compile(r'(<script type="application/json" id="(?:rank-step-time-data|pp-schedule-data|'
-                     r'parallel-presentation-data|operator-details-data)">)(.*?)(</script>)',re.S)
+                     r'parallel-presentation-data|operator-details-data|parallel-layer-data)">)(.*?)(</script>)',re.S)
+NETWORK_GROUP = re.compile(r'(?:\d{1,3}\.){3}\d{1,3}%[\w.-]+?_\d+_\d+_\d+')
+WORKER_DIRECTORY = re.compile(r'(?<![\w.-])[\w.-]+_\d+_\d{12,}_ascend_(?:ms|pt)\b')
 WATERMARK = re.compile(r'^(?:/\* 页面水印：[^\n]*|body::after\{[^\n]*data:image/svg\+xml[^\n]*)\n',re.M)
+OPERATOR = re.compile(r'<script type="application/octet-stream" class="op-payload">(.*?)</script>', re.S)
+REQUIRED_DATA = {'overview': {'rank-step-time-data'}, 'parallel': {'pp-schedule-data',
+                 'parallel-presentation-data', 'operator-details-data', 'parallel-layer-data'}, 'operator': set()}
+
+
+def check_portable(raw):
+    if (any(marker in raw for marker in (b'/home/', b'/root/', b'/usr/local/', b'%eth')) or
+            (b'_ascend_' in raw and WORKER_DIRECTORY.search(raw.decode('utf-8', errors='ignore'))) or
+            (b'%' in raw and NETWORK_GROUP.search(raw.decode('utf-8', errors='ignore')))):
+        raise ValueError('导出内容仍包含本机路径、采集目录或网口标识，请重新脱敏')
+
+
+def unpack_checked(part):
+    raw = gzip.decompress(base64.b64decode(part['data'], validate=True))
+    if len(raw) != part['uncompressed_bytes'] or hashlib.sha256(raw).hexdigest() != part['sha256']:
+        raise ValueError('HTML 内嵌块长度或 SHA-256 不匹配')
+    return raw
+
+
+def inspect_html(content, features):
+    if not features or set(features) - SECTIONS.keys() or OFFLINE_POLICY not in content or not content.endswith('</body></html>'):
+        raise ValueError('离线 HTML 外壳或功能清单不完整')
+    check_portable(content.encode('utf-8'))
+    result: dict = {'features': [], 'sha256_blocks': 0, 'operator_gzip_blocks': 0}
+    timeline = None
+    position = 0
+    for name, (start, end) in SECTIONS.items():
+        if content.count(start) != int(name in features) or content.count(end) != int(name in features):
+            raise ValueError(f'{name} 功能段缺失或重复')
+        if name not in features:
+            continue
+        begin = content.index(start, position)
+        position = content.index(end, begin)
+        result['features'].append(name)
+        found = set()
+        for match in PAYLOAD.finditer(content, begin, position):
+            identity = match[1].split('id="')[1].split('"')[0]
+            if identity in found:
+                raise ValueError('HTML 数据段重复：' + identity)
+            found.add(identity)
+            value = json.loads(match[2])
+
+            def decode(part):
+                raw = unpack_checked(part)
+                check_portable(raw)
+                result['sha256_blocks'] += 1
+                return json.loads(raw)
+
+            if identity == 'pp-schedule-data':
+                timeline = decode(value['metadata'])
+                count = 0
+                for part in value['event_chunks']:
+                    chunk = decode(part)
+                    count += len(chunk) if isinstance(chunk, list) else chunk['count']
+                size = value['metadata']['uncompressed_bytes'] + sum(part['uncompressed_bytes'] for part in value['event_chunks'])
+                if count != value['event_count'] or count != timeline['stats']['event_count'] or size != value['uncompressed_bytes']:
+                    raise ValueError('时间轴分块事件数或总字节数与元数据不符')
+                result['timeline_events'] = count
+            elif identity == 'operator-details-data':
+                decode(value)
+            elif identity == 'parallel-layer-data':
+                for item in value:
+                    if isinstance(item, dict) and 'uncompressed_bytes' in item:
+                        decode(item)
+        if found != REQUIRED_DATA[name]:
+            raise ValueError(f'{name} 功能数据段不完整')
+        if name == 'operator':
+            blocks = list(OPERATOR.finditer(content, begin, position))
+            if len(blocks) != 1:
+                raise ValueError('算子详情压缩数据段缺失或重复')
+            compressed = base64.b64decode(blocks[0][1], validate=True)
+            with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
+                tail = b''
+                while piece := stream.read(1024 * 1024):
+                    check_portable(tail + piece)
+                    tail = piece[-512:]
+                if not tail:
+                    raise ValueError('算子详情数据为空')
+            result['operator_gzip_blocks'] = 1
+    return result, timeline
 
 
 def with_assistant(html):
@@ -46,6 +129,10 @@ def portable_section(section, aliases):
 
     def clean(value):
         if isinstance(value,str):
+            if '%' in value:
+                value=NETWORK_GROUP.sub(lambda match:'pp-link-'+hashlib.sha256(match[0].encode()).hexdigest()[:16],value)
+            if '_ascend_' in value:
+                value=WORKER_DIRECTORY.sub(lambda match:'worker-'+hashlib.sha256(match[0].encode()).hexdigest()[:12],value)
             for pattern,label in patterns:
                 value=pattern.sub(lambda _:label,value)
             return value
@@ -55,7 +142,7 @@ def portable_section(section, aliases):
             return value
         if (isinstance(value.get('data'),str) and isinstance(value.get('sha256'),str)
                 and isinstance(value.get('uncompressed_bytes'),int)):
-            raw=json.loads(gzip.decompress(base64.b64decode(value['data'])))
+            raw=json.loads(unpack_checked(value))
             sanitized=clean(raw)
             if sanitized==raw:return value
             packed=json.dumps(sanitized,ensure_ascii=False,separators=(',',':')).encode('utf-8')
@@ -72,10 +159,10 @@ def portable_section(section, aliases):
         return match[1]+data+match[3]
 
     section=WATERMARK.sub('',section)
-    return PAYLOAD.sub(replace,section) if patterns else section
+    return PAYLOAD.sub(replace,section) if patterns or '%eth' in section else section
 
 
-def assemble(feature_pages, html, aliases=None):
+def assemble(feature_pages, html, aliases=None, audit=None):
     """Validate sections in canonical order and atomically publish one fresh page."""
     unknown = set(feature_pages) - set(SECTIONS)
     if unknown or not feature_pages:
@@ -105,6 +192,9 @@ def assemble(feature_pages, html, aliases=None):
                f'<title>{title}</title><style>body{{margin:0;background:#f5f7fa}}</style>'
                '</head><body>' + '\n'.join(blocks) + '</body></html>')
     content = with_assistant(content)
+    checks, timeline = inspect_html(content, feature_pages)
+    if audit is not None:
+        audit(checks, timeline)
     html = Path(html).expanduser().resolve()
     html.parent.mkdir(parents=True, exist_ok=True)
     temp = html.with_name('.' + html.name + f'.{os.getpid()}.tmp')
@@ -113,7 +203,7 @@ def assemble(feature_pages, html, aliases=None):
         temp.replace(html)
     finally:
         temp.unlink(missing_ok=True)
-    return {'html': str(html), 'features': [name for name in SECTIONS if name in feature_pages],
+    return {'html': str(html), 'features': checks['features'], 'integrity': checks,
             'sha256': hashlib.sha256(content.encode('utf-8')).hexdigest(), 'bytes': html.stat().st_size}
 
 

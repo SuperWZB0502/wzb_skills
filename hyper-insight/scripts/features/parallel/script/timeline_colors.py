@@ -16,7 +16,8 @@ PALETTE = [
 ]
 DOMAIN_COLORS = dict(PP='#279C6E', DP='#FD2F2F', EP='#0062DC',
                      CP='#FF5432', TP='#6037DB', GLOBAL='#EE891D')
-DOMAIN_COLORS.update({'TP-Extend-EP':'#AA38CE','DP-Modulo-EP':'#34B1B9',
+DOMAIN_COLORS.update({'CP-Shard':'#087E83','TP-EP':'#B86219','DP-Replica':'#496BC2',
+                     'TP-Extend-EP':'#AA38CE','DP-Modulo-EP':'#34B1B9',
                      'DP-With-CP':'#2F9CE0','DP-With-CP-Modulo-EP':'#75A105','unresolved':'#8795A6'})
 
 

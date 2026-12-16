@@ -138,6 +138,9 @@ def run(argv=None):
             if not good:raise InputProblem('没有具备trace_view.json、profiler_info和元数据的采集卡；请提供TEXT导出。')
             states=input_states(probe,[str(path.resolve()) for path in (a.domain_roles,a.stack_reference) if path])
             options={'step':a.step,'domain_roles':load_json(a.domain_roles) if a.domain_roles else {},'communication_only':a.communication_only}
+            sys.path.append(str(FEATURE.parents[1]))
+            from hyper_evidence import current
+            options['run_evidence']=digest(current())
             if a.stack_reference:
                 import hashlib
                 options['stack_reference_sha256']=hashlib.sha256(a.stack_reference.read_bytes()).hexdigest()

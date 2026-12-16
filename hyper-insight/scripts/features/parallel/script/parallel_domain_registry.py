@@ -1,6 +1,6 @@
 """Feature-2 canonical communication identities; equal membership is not identity."""
 BASE_DOMAINS = ('PP', 'DP', 'EP', 'CP', 'TP', 'GLOBAL')
-EXTENDED_DOMAINS = ('TP-Extend-EP', 'DP-Modulo-EP', 'DP-With-CP', 'DP-With-CP-Modulo-EP')
+EXTENDED_DOMAINS = ('TP-Extend-EP', 'DP-Modulo-EP', 'DP-With-CP', 'DP-With-CP-Modulo-EP', 'CP-Shard', 'TP-EP', 'DP-Replica')
 DOMAINS = BASE_DOMAINS + EXTENDED_DOMAINS
 STAGE_DOMAINS = ('DP', 'EP', 'CP', 'TP') + EXTENDED_DOMAINS
 SEMANTIC_EXTENSIONS = {

@@ -27,7 +27,7 @@ from trace_records import iter_trace as iter_events
 
 FEATURE_DIR=Path(__file__).absolute().parents[1]
 ROOT=FEATURE_DIR.parent
-VERSION=7
+VERSION=10
 START='<!-- MSINSIGHT:pp-schedule:START -->'
 END='<!-- MSINSIGHT:pp-schedule:END -->'
 PLACEHOLDER='<!-- MSINSIGHT_FEATURES_END -->'
@@ -148,7 +148,7 @@ def read_rank(rank,source,cache_path,refresh=False,observer=None):
                       'absolute_start_us':str(begin),'duration_us':str(duration),
                       'step':next(iter(matching_steps)) if len(matching_steps)==1 else 'unassigned'})
         records.append(event)
-    enrichment=collector.finish(steps,set(metadata.get('parallel_group_info',{})))
+    enrichment=collector.finish(steps,set(metadata.get('parallel_group_info',{})) | {record['group_id'] for record in records})
     result={'enrichment':enrichment,'version':VERSION,'rank':rank,'fingerprint':signature,'metadata':metadata,
             'steps':steps,'events':records,'contexts':contexts,'trace_bounds':{'start_us':str(trace_begin or 0),'end_us':str(trace_end or 1)},'trace_event_count':count,'warnings':warnings}
     # Normalize Decimal args before using the same structure for cold and cached runs.
@@ -416,7 +416,15 @@ def main(argv=None):
                             cache_dir=args.output_dir/'domain_cache',overrides=roles,log_dir=args.log_dir,topology=topology)
                         report['rank_stages']={str(k):v for payload in domain_reports.values() for k,v in payload.get('rank_stages',{}).items()}
                 from phase_markers import collect_phase_markers
-                markers=collect_phase_markers(report,streams,args.output_dir)
+                markers=collect_phase_markers(report,streams,args.output_dir,ranks)
+                dump_json(args.output_dir/'compute_regions.json',report['compute_regions'])
+                if any(event.get('scheduler_call') for event in report['events']):
+                    report['enrichment_stats']['events_with_directions']=sum(bool(event['transfers']) for event in report['events'])
+                    report['enrichment_stats']['direction_edges']=sum(len(event['transfers']) for event in report['events'])
+                    dump_json(args.output_dir/'micro_flows.json',report['micro_flows'])
+                    dump_json(args.output_dir/'transfer_directions.json',[{key:event[key] for key in ('event_id','rank','name','transfers','transfer_note')} for event in report['events']])
+                dump_json(args.output_dir/'report.json',report)
+                dump_json(pp_output/'report.json',report)
             domain_order=(*DOMAIN_ORDER,'unresolved') if domain_reports.get('unresolved',{}).get('events') else DOMAIN_ORDER
             dump_json(args.output_dir/'domains/index.json',{
                 'order':list(domain_order), 'time_unit':'us',
@@ -425,6 +433,7 @@ def main(argv=None):
                     'events':len(payload['events']),'groups':len(payload['groups'])}
                     for d,payload in [('PP',report)]+[(d,domain_reports[d]) for d in domain_order[1:]]]})
             unified_report=build_unified_report(report,domain_reports,streams,markers)
+            dump_json(args.output_dir/'communication_purposes.json',Counter(event['purpose_category'] for event in unified_report['events'] if 'purpose_category' in event))
             unified_report['analysis_options']={'communication_only':args.communication_only}
             dump_json(args.output_dir/'unified_report.json',unified_report)
             dump_json(args.output_dir/'unified_summary.json',{

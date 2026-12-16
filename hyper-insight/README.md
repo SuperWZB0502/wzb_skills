@@ -2,7 +2,9 @@
 
 将已导出的 Ascend / MindSpore / PyTorch TEXT profiling 生成一份离线交互 HTML，包含「全局总览」「训练并行时间轴」「算子详情」。在数据所在机器运行脚本即可生成 HTML。算子详情也支持单独读取兼容的 Ascend Profiling DB。
 
-数据识别、解析、统计、校验、页面渲染和最终拼装全部由随附 Python 脚本完成。Agent 首次使用只需执行命令、读取结果并提供报告链接；后续需要解释异常、改进功能或 debug 时，再使用 Agent 分析和修改源码。
+Agent 首次分析新采集先询问：仅离线报告、当前对话 AI 复核，还是网页 AI 问答？用户未明确选择时只做离线解析。批处理 CLI 不弹出询问，也不默认启动模型服务。
+
+HyperParallel 与 XY-Train 共用离线分析入口，自动识别框架，可显式选择。只需 Profiling；按需补充启动脚本、模型源码和训练日志。训练配置从启动脚本引用发现。见[设计](references/dual-framework-design.md)、[命令和产物](references/commands.md)与[数据口径](references/data-semantics.md)。
 
 时间轴 HTML 使用无损列式压缩与共享字典，保留算子、精确时间及已有的 I/O、调用栈和通信详情。已有解析结果可用 `--render-only` 重新渲染。 [优化方式、实测及复现命令](references/html-performance.md)
 
