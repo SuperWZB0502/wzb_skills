@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "updated_at": "2026-12-15",
+  "updated_at": "2026-12-21",
   "description": "正式运行脚本、模板、JS及统一生成入口；不包含profiling或历史缓存。source为来源说明，不是运行时依赖。",
   "files": [
     {
@@ -56,7 +56,7 @@
     {
       "packaged": "scripts/features/parallel/script/timeline_interactions.js",
       "source": "skill-local",
-      "sha256": "4c9e91eee85d0f67632fdee32e7a80ec120d6efe97d6cae02b2b38ab0b7ed801"
+      "sha256": "1ad5fc8993955ee1806a72a12dda8b0be88488ab2601168ad7da426ff5bc7fdb"
     },
     {
       "packaged": "scripts/assemble_report.py",
@@ -241,7 +241,7 @@
     {
       "packaged": "scripts/features/parallel/script/parallel_timeline.html",
       "source": "msinsight调研/功能02_5D并行通信图/script/parallel_timeline.html",
-      "sha256": "073e5f5bcf510b1dc4b033dd37badc73b01555c836dca0d7205be7d008206493"
+      "sha256": "623edab10b7092cbb0115f09b598181b283286d2ad03ed9bf839f82bdc23d401"
     },
     {
       "packaged": "scripts/features/parallel/script/parallel_workers.py",
@@ -281,7 +281,7 @@
     {
       "packaged": "scripts/features/parallel/script/render_parallel.py",
       "source": "msinsight调研/功能02_5D并行通信图/script/render_parallel.py",
-      "sha256": "0c3b1053571e0de0df1193e753919609a51233c610e0464296c534a563077e72"
+      "sha256": "6fc79ff15edc120df8ee68561cb5772019c08d238358caae9e7afbf1c366459c"
     },
     {
       "packaged": "scripts/features/parallel/script/run_parallel.py",
@@ -391,7 +391,7 @@
     {
       "packaged": "scripts/verify_package.py",
       "source": "skill-local",
-      "sha256": "badf9eb18cd8cb1d59b0b9cf7563589095062da8e9f60cc19dfcc9a493fd0435"
+      "sha256": "5334c8ba1f69f9e958d4cd1045fcd2f05f894224629824c8967663cfd0427fc9"
     },
     {
       "packaged": "scripts/worker_budget.py",
@@ -446,7 +446,7 @@
     {
       "packaged": "scripts/features/parallel/script/timeline_assistant.js",
       "source": "skill-local",
-      "sha256": "93c41ab792c3967118ed773446490d811cbd6fde7743334246891280e6feb6e3"
+      "sha256": "50d59582904b3ae31a5e5f35fb33456fb807455f8e215f1354cb8c5ed69b7f58"
     },
     {
       "packaged": "scripts/features/parallel/script/analysis_chat.js",
@@ -487,6 +487,26 @@
       "packaged": "scripts/communication_rules.py",
       "source": "skill-local",
       "sha256": "357e98ce5e352c15f086e7a29a8cb857734c358021afead158a3d311d95b8e8c"
+    },
+    {
+      "packaged": "scripts/features/parallel/script/case_diagrams.js",
+      "source": "skill-local",
+      "sha256": "072aab62175ad2ef8235d4c95219b67064d0a4ed4fddaa0fb8d6e8ff1b42513c"
+    },
+    {
+      "packaged": "scripts/features/parallel/script/case_search.js",
+      "source": "skill-local",
+      "sha256": "bcc20ae968bb38525f3b4bebf06602b749e0ceab5c11cad0d2744d1189c5b4d8"
+    },
+    {
+      "packaged": "scripts/features/parallel/script/case_study.html",
+      "source": "skill-local",
+      "sha256": "58c7bd3dfad6151393d91eff325a06cec4b0af3344878b631cab447b3dfbdd12"
+    },
+    {
+      "packaged": "scripts/features/parallel/script/case_windows.json",
+      "source": "skill-local",
+      "sha256": "26c405cfd1930fe8fb404fcef80c7305bba6a87e9d38c98c89f73728f90c0e66"
     }
   ],
   "skill_files": [
@@ -506,7 +526,7 @@
     },
     {
       "packaged": "README.md",
-      "sha256": "3bbc2837ef6b2ed3120142bd295fc0181ee1b563e5028d11b942c3bdcc7a901f"
+      "sha256": "147408dc97d2b1c1aa0084a2d28ee9d8f1d7f7a236e7d3fa1848a1aca0268c78"
     },
     {
       "packaged": "SKILL.md",
@@ -530,7 +550,7 @@
     },
     {
       "packaged": "references/assistant.md",
-      "sha256": "203e9d12589f805a299119126b07517e14f5de9590cb15817257e25b52b1c227"
+      "sha256": "04e37ce4fc8c5dd945b93f7c36f5d74c9799b845ec8deee503dd0c81e209a8e7"
     },
     {
       "packaged": "references/commands.md",
@@ -588,6 +608,11 @@
       "packaged": "references/dual-framework-design.md",
       "source": "skill-local",
       "sha256": "95027999d08786451d32da81c63e721b1be48ffaa8f22ec0b1579f2ff18f3eaa"
+    },
+    {
+      "packaged": "scripts/features/parallel/script/check_cases.cjs",
+      "source": "skill-local",
+      "sha256": "8a1c33940440f0090f8f0db0b0695960d6c5a96d72dca629abcf512e0d9461d5"
     }
   ]
 }
