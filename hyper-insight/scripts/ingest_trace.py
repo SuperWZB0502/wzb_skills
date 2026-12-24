@@ -6,7 +6,8 @@ are checked by each normal feature entrypoint; no global/development cache exist
 """
 from concurrent.futures import ProcessPoolExecutor
 from decimal import Decimal
-import argparse,gc,importlib.util,json,sys,time
+import argparse,gc,hashlib,importlib.util,json,sys,time
+from worker_budget import dispatch,enabled
 from pathlib import Path
 
 SCRIPTS=Path(__file__).resolve().parent
@@ -28,6 +29,13 @@ def prepare_rank(task):
         if enabled:gc.enable()
 
 
+def checksum(path):
+    digest=hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda:stream.read(1048576),b''):digest.update(block)
+    return digest.hexdigest()
+
+
 def _prepare_rank(task):
     rank,source,out,overview=task;out=Path(out)
     sys.path.insert(0,str(PARALLEL))
@@ -35,6 +43,19 @@ def _prepare_rank(task):
     from timeline_streams import ScanCollector,write_scan_cache,_signature
     sources={key:Path(value) for key,value in source.items()};trace=sources['trace']
     signature=fingerprint([sources[key] for key in ('trace','metadata','info')])
+    started=time.perf_counter()
+    manifest=out/'ingest_v2'/f'rank_{rank}.json'
+    parts=[out/'parallel/cache'/f'rank_{rank}.json',out/'parallel/timeline_cache'/f'raw_rank_{rank}.json.gz',
+           out/'parallel/timeline_cache'/f'python_rank_{rank}.json.gz',out/'parallel/timeline_cache'/f'distcomm_counts_rank_{rank}.json']
+    if overview:parts.append(out/'overview/cache'/f'communication_rank_{rank}.json')
+    if enabled('PIPELINE'):
+        modules=[Path(__file__),SCRIPTS/'trace_records.py',PARALLEL/'parallel_domain_split.py',PARALLEL/'timeline_streams.py',PARALLEL/'pp_enrichment.py',OVERVIEW/'overview_communication.py']
+        key=[signature,overview,[checksum(path) for path in modules]]
+        try:
+            saved=json.loads(manifest.read_bytes())
+            if saved['key']==key and saved['parts']==[checksum(path) for path in parts]:
+                return {**saved['stats'],'source_cache_hit':True,'trace_passes':0,'opens':0,'read_bytes':0,'scan_seconds':0,'total_seconds':time.perf_counter()-started}
+        except (ValueError,KeyError,TypeError,OSError):pass
     index=ScanCollector(Decimal(0))
     first=None
     if overview:
@@ -46,6 +67,8 @@ def _prepare_rank(task):
         if first is not None:first.feed(event,ordinal)
         if ordinal and ordinal%250000==0:print(json.dumps({'event':'ingest_progress','rank':rank,'events_seen':ordinal+1},ensure_ascii=False),flush=True)
     start=time.perf_counter()
+    from trace_records import counters
+    counters.clear()
     row,_=read_rank(rank,sources,out/'parallel/cache'/f'rank_{rank}.json',refresh=True,observer=feed)
     scan_seconds=time.perf_counter()-start
     targets={int(e['ordinal']) for e in row['events']}
@@ -59,6 +82,14 @@ def _prepare_rank(task):
         raise ValueError(f'rank {rank} source changed during ingest')
     stats={'rank':rank,'trace_bytes':trace.stat().st_size,'trace_passes':1,'source_cache_hit':False,
            'events_seen':row['trace_event_count'],'scan_seconds':round(scan_seconds,3),'total_seconds':round(time.perf_counter()-start,3)}
+    if enabled('PIPELINE'):
+        stats.update(counters)
+        try:
+            import resource
+            stats['peak_bytes']=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=='darwin' else 1024)
+        except ImportError:pass
+        if all(path.exists() for path in parts):
+            dump_json(manifest,{'key':key,'parts':[checksum(path) for path in parts],'stats':stats})
     dump_json(out/'ingest_ranks'/f'rank_{rank}.json',stats)
     return stats
 
@@ -80,7 +111,14 @@ def main():
         else:
             rows.append(result)
             print(json.dumps({'event':'rank_ingested',**result},ensure_ascii=False),flush=True)
-    if args.workers>1:
+    if enabled('ADAPTIVE'):
+        def size(task):return Path(task[1]['trace']).stat().st_size
+        try:
+            for result in dispatch(prepare_rank,tasks,args.workers,size,2*1024**3+sum(map(size,tasks))):record(result)
+        except MemoryError as error:
+            print(error,file=sys.stderr);return 75
+        rows.sort(key=lambda item:item['rank'])
+    elif args.workers>1:
         with ProcessPoolExecutor(max_workers=min(args.workers,max(1,len(tasks)))) as pool:
             for row in pool.map(prepare_rank,tasks):
                 record(row)
@@ -89,6 +127,8 @@ def main():
             record(prepare_rank(task))
     report={'mode':'single_pass','workers':args.workers,'wall_seconds':round(time.perf_counter()-start,3),
             'trace_bytes':sum(row['trace_bytes'] for row in rows),'trace_passes_per_rank':1,'ranks':rows,'warnings':warnings}
+    if enabled('PIPELINE'):
+        report['trace_passes_per_rank']={str(row['rank']):row['trace_passes'] for row in rows}
     dump_json(args.output_dir/'ingest.json',report)
     print(json.dumps({'event':'ingest_complete',**{k:v for k,v in report.items() if k!='ranks'}},ensure_ascii=False),flush=True)
     return 2 if warnings else 0

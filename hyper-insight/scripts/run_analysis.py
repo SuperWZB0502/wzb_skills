@@ -5,6 +5,7 @@ Runs the isolated feature CLIs in separate processes. No original research
 repository, sample HTML, cached profiling or LLM service is required.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -19,7 +20,7 @@ from flat_export import identify_export, prepare_export
 from offline_checks import evaluate
 from report_lock import output_lock
 from verify_package import verify
-from worker_budget import choose as choose_workers
+from worker_budget import choose as choose_workers,enabled
 
 SCRIPTS=Path(__file__).resolve().parent
 FEATURES={
@@ -122,7 +123,8 @@ def summarize(out,report):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profiling',type=Path,help='任务根目录、profiling目录、单卡采集目录或ASCEND_PROFILER_OUTPUT')
-    parser.add_argument('--output-dir',type=Path,required=True,help='此profiling独立的分析输出目录')
+    parser.add_argument('--output-dir',type=Path,help='此profiling独立的分析输出目录')
+    parser.add_argument('--resource-plan',action='store_true',help='只读探测资源及逐卡并发预算')
     parser.add_argument('--html',type=Path,help='默认为output-dir/report.html')
     parser.add_argument('--work-dir', type=Path, help='Agent 工作目录，默认使用传入的 Profiling 目录')
     parser.add_argument('--agent-cli',metavar='local|web|auto|codex|PATH',help='local 使用本机 Codex 或 Claude Code')
@@ -133,7 +135,7 @@ def main(argv=None):
     parser.add_argument('--framework',choices=['auto','hyper-parallel','xy-train'],default='auto')
     parser.add_argument('--analysis-skill',action='append',default=[],metavar='NAME=SKILL.md')
     parser.add_argument('--features',choices=['all',*FEATURES],default='all')
-    parser.add_argument('--log-dir',type=Path);parser.add_argument('--step');parser.add_argument('--workers',type=int,help='手动指定逐卡并发；默认按CPU、内存、实采卡数自动选择，最多8')
+    parser.add_argument('--log-dir',type=Path);parser.add_argument('--step');parser.add_argument('--workers',type=int,help='逐卡并发上限，默认按可用资源自动选择')
     parser.add_argument('--domain-roles',type=Path);parser.add_argument('--grad-ar-mode',choices=['gradient','pp_allreduce'],default='gradient')
     parser.add_argument('--communication-only',action='store_true',help='功能2仅解析通信，跳过设备流、Python栈及opt/r')
     parser.add_argument('--stack-reference',type=Path,help='同模型、配置及 Rank 的参考采集生成的 streams/stack_reference.json')
@@ -162,6 +164,12 @@ def main(argv=None):
     package_check=verify()
     if not package_check['passed']:parser.error('；'.join(package_check['errors']))
     selected=list(FEATURES) if args.features=='all' else [args.features]
+    if args.resource_plan:
+        if not args.profiling:parser.error('--resource-plan 需要 --profiling')
+        try:plan=input_helper().normalize_input(args.profiling,args.log_dir)
+        except ValueError as error:parser.error(str(error))
+        print(json.dumps(choose_workers(plan,args.workers),ensure_ascii=False));return 0
+    if not args.output_dir:parser.error('需要 --output-dir')
     out=args.output_dir.expanduser().resolve();html=(args.html or out/'report.html').expanduser().resolve()
     cached_mode = args.render_only or args.validate_only
     if args.features == 'all' and cached_mode and not (out/'operator/report.json').exists():
@@ -262,14 +270,17 @@ def main(argv=None):
         if flat_state and canonical==flat_state['source']:
             report['input']['flat_export']={k:flat_state[k] for k in ('analysis_input','rank','rank_basis')}
         write_json(out/'workflow.json',report)
+        background=None
+        operator_job=None
         try:
             # First execution builds all feature input caches from one original pass.
             # Repeated executions retain each feature's existing cache decisions.
             fresh=not any((out/key/'analysis_manifest.json').exists() for key in selected)
-            if probe and 'parallel' in selected and fresh and not (args.render_only or args.validate_only or args.refresh or args.reindex or args.communication_only):
+            if probe and 'parallel' in selected and (fresh or enabled('PIPELINE')) and not (args.render_only or args.validate_only or args.refresh or args.reindex or args.communication_only):
                 ingest=[sys.executable,str(SCRIPTS/'ingest_trace.py'),'--profiling',probe['profiling'],'--output-dir',str(out),'--workers',str(args.workers)]
                 if 'overview' in selected:ingest.append('--overview')
                 code,elapsed=run_child(ingest,out/'ingest.log')
+                if code==75:raise MemoryError('资源不足，见 ingest.log，资源恢复后使用原输出目录续跑')
                 report['preprocessing']={'returncode':code,'wall_seconds':elapsed,'summary':str(out/'ingest.json')}
                 if code:
                     warning='共享索引未完成，各功能将继续读取可用数据。详见 ingest.log。'
@@ -289,6 +300,7 @@ def main(argv=None):
             if evidence:
                 report['run_evidence']=evidence_path.name
                 if evidence['warnings']:report.setdefault('warnings',[]).extend(evidence['warnings'])
+            jobs={}
             for key in selected:
                 title,entry=FEATURES[key];feature_out=out/key
                 feature_html=feature_out/'report.html'
@@ -312,8 +324,17 @@ def main(argv=None):
                         if args.stack_reference:command+=['--stack-reference',str(args.stack_reference.resolve())]
                         if args.reindex:command+=['--reindex']
                     if args.browser_check:command+=['--browser-check']
+                jobs[key]=command
+            if (enabled('PIPELINE') and budget['mode']=='adaptive' and 'operator' in jobs and 'parallel' in jobs
+                    and not cached_mode and not args.browser_check and budget['limits']['cpu']>args.workers
+                    and budget['available_memory_bytes']>budget['reserve_bytes']*3+sum(budget['rank_bytes'])*6):
+                background=ThreadPoolExecutor(max_workers=1)
+                operator_job=background.submit(run_child,jobs['operator'],out/'operator.log')
+            for key,command in jobs.items():
+                title,entry=FEATURES[key];feature_out=out/key;feature_html=feature_out/'report.html'
                 print(json.dumps({'feature':key,'event':'start','output':str(feature_out)},ensure_ascii=False),flush=True)
-                code,elapsed=run_child(command,out/f'{key}.log',evidence_path if evidence and key!='operator' else None)
+                if key=='operator' and operator_job:code,elapsed=operator_job.result()
+                else:code,elapsed=run_child(command,out/f'{key}.log',evidence_path if evidence and key!='operator' else None)
                 if code==0 and args.render_only and args.browser_check:
                     check=[sys.executable,'-c','import sys; sys.path.insert(0,sys.argv[1]); from browser_check import check_html; print(check_html(sys.argv[2],sys.argv[3]))',str(entry.parent),str(feature_html),str(feature_out)]
                     extra_code,extra_time=run_child(check,out/f'{key}_browser.log');code=extra_code;elapsed+=extra_time
@@ -363,6 +384,8 @@ def main(argv=None):
             report.update(status='interrupted',wall_seconds=round(time.perf_counter()-started,3));summarize(out,report);return 130
         except Exception as exc:
             report.update(status='error',error=str(exc),agent_required=True,wall_seconds=round(time.perf_counter()-started,3));summarize(out,report);print(str(exc),file=sys.stderr);return 2
+        finally:
+            if background:background.shutdown(wait=True)
         failed=any(item['returncode'] for item in report['features'])
         report.update(status='error' if all(item['returncode'] for item in report['features']) else 'partial' if failed or report.get('warnings') or report.get('offline_checks',{}).get('status')=='partial' or any(item['status']=='partial' for item in report['features']) else 'complete',
             agent_required=failed,wall_seconds=round(time.perf_counter()-started,3),html_exists=html.is_file(),rendered=bool(rendered_pages))

@@ -16,13 +16,16 @@ import gc
 from contextlib import contextmanager
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
 import sys
 import time
+import zlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
-from trace_records import iter_trace as _iter_trace
+from trace_records import iter_trace as _iter_trace, source_state, public_source_state
+from worker_budget import enabled as feature_enabled
 
 VERSION = 7
 UNCOVERED_TRACK = 'Communication(Not Overlapped)'
@@ -58,7 +61,7 @@ def _us(tick):
 
 
 def _signature(paths):
-    return [{'path': str(p.resolve()), 'size': p.stat().st_size, 'mtime_ns': p.stat().st_mtime_ns} for p in paths]
+    return [source_state(path) for path in paths]
 
 
 @contextmanager
@@ -72,9 +75,22 @@ def _acyclic_gc_scope():
         if enabled:gc.enable()
 
 
-def _read_gzip_json(path):
+def _read_gzip_json(path, *, verify_derived=False):
+    source=path
+    if verify_derived:
+        packed=path.read_bytes()
+        expected=path.with_suffix('.gz.sha256').read_bytes()
+        if hashlib.sha256(packed).hexdigest().encode('ascii')!=expected:
+            raise ValueError(f'Damaged timeline shard: {path}')
+        source=io.BytesIO(packed)
     with _acyclic_gc_scope():
-        with gzip.open(path,'rt',encoding='utf-8') as stream:return json.load(stream)
+        try:
+            with gzip.open(source,'rt',encoding='utf-8') as stream:
+                record=json.load(stream)
+        except zlib.error as error:
+            raise gzip.BadGzipFile(f'Invalid compressed cache: {path}') from error
+        if not isinstance(record,dict):raise ValueError(f'Invalid cache object: {path}')
+        return record
 
 
 def _write_json(path, data):
@@ -84,13 +100,18 @@ def _write_json(path, data):
     temporary.replace(path)
 
 
-def _write_gzip(path, data):
+def _write_gzip(path, data, *, derived=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + '.tmp')
     from fast_json import iter_json_bytes
-    with gzip.open(temporary, 'wb', compresslevel=3) as stream:
+    with gzip.open(temporary, 'wb', compresslevel=1 if feature_enabled('PIPELINE') else 3) as stream:
         for chunk in iter_json_bytes(data):stream.write(chunk)
+    if derived:
+        checksum=path.with_suffix('.gz.sha256')
+        pending=checksum.with_suffix('.sha256.tmp')
+        pending.write_bytes(hashlib.sha256(temporary.read_bytes()).hexdigest().encode('ascii'))
     temporary.replace(path)
+    if derived:pending.replace(checksum)
 
 
 @dataclass(slots=True)
@@ -747,6 +768,34 @@ def _diagnose_distcomm(data, trace, cache_dir, rank):
     return diagnosis
 
 
+def derived_path(cache,rank):
+    folder=cache/'v2' if feature_enabled('PIPELINE') else cache
+    return folder/f'rank_{rank}.json.gz'
+
+
+def diagnostic_key(trace):
+    folder=trace.parent.parent
+    inputs=sorted(folder.glob('profiler_info*.json'))
+    tlv=folder/'FRAMEWORK/mindspore.op_range'
+    if tlv.is_file():inputs.append(tlv)
+    import os
+    return [_signature(inputs),os.environ.get('HYPERINSIGHT_STREAM_REVISION','3')]
+
+
+def evidence_part(path,rank,data):
+    if not data.get('evidence_sha256'):return None
+    packed=(path.parent/f'evidence_{rank}.gz').read_bytes()
+    if hashlib.sha256(packed).hexdigest()!=data['evidence_sha256']:
+        raise ValueError(f'rank {rank}: damaged evidence shard')
+    return packed
+
+
+def evidence_line(rank,data):
+    return json.dumps({'rank':rank,'associations':data['associations'],'witnesses':data['witnesses'],
+        'unavailable_associations':data.get('unavailable_associations',{}),'torch_dispatch':data.get('launches',{}),
+        'process_metadata':data['process_metadata']},ensure_ascii=False,separators=(',',':'),default=str).encode('utf-8')+b'\n'
+
+
 def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict,
                              output_dir: Path, stack_reference: Path | None = None) -> dict:
     """Return device rows, recorded stacks, and offline sequence annotations."""
@@ -776,7 +825,8 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
             '详细关联及原节点证据另存associations.jsonl.gz；HTML不携带全部CPU事件。'], 'warnings': []}
     evidence_path = output_dir / 'streams/associations.jsonl.gz'; evidence_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic(); cache_hits = 0
-    with gzip.open(evidence_path, 'wt', encoding='utf-8', compresslevel=3) as evidence_stream:
+    fast=feature_enabled('PIPELINE')
+    with (evidence_path.open('wb') if fast else gzip.open(evidence_path,'wb',compresslevel=3)) as evidence_stream:
         for row in sorted(ranks, key=lambda r: int(r['rank'])):
             rank = int(row['rank']); source = sources_by_rank.get(rank, {})
             print(f'设备流与调用链 rank {rank}：读取缓存或建立原始索引', file=sys.stderr, flush=True)
@@ -788,20 +838,23 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
                 'micro_sources': [(r['region_id'], r.get('source_ordinal'), r.get('source_name'))
                                   for r in pp_report.get('compute_regions', []) if int(r['rank']) == rank]},
                 ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-            cache_path = cache_dir / f'rank_{rank}.json.gz'
+            cache_path = derived_path(cache_dir,rank)
+            packed=None
             data = None
             if cache_path.is_file():
                 try:
-                    candidate = _read_gzip_json(cache_path)
+                    candidate = _read_gzip_json(cache_path,verify_derived=True)
                     if candidate.get('version') == VERSION and candidate.get('fingerprint') == signature and candidate.get('time_origin_us') == str(origin) and candidate.get('adapter_aliases') == list(ADAPTER_ALIASES) and candidate.get('input_key') == input_key:
+                        if fast and candidate.get('diagnostic_key')!=diagnostic_key(trace):raise ValueError('stale diagnostics')
+                        packed=evidence_part(cache_path,rank,candidate['data'])
                         data = candidate['data']; cache_hits += 1
-                except (OSError, ValueError, EOFError): pass
+                except (OSError, ValueError, EOFError, KeyError, TypeError): pass
             if data is None:
                 data = _rank_report(row, trace, origin, stage_map.get(rank), pp_report,
                                     scan_cache=cache_dir / f'raw_rank_{rank}.json.gz')
                 if _signature(paths) != signature: raise ValueError(f'Rank {rank} changed during extraction')
-                _write_gzip(cache_path, {'version': VERSION, 'fingerprint': signature, 'time_origin_us': str(origin), 'adapter_aliases': list(ADAPTER_ALIASES), 'input_key': input_key, 'data': data})
-            tlv_diagnosis = _diagnose_distcomm(data, trace, cache_dir, rank)
+                _write_gzip(cache_path, {'version': VERSION, 'fingerprint': signature, 'time_origin_us': str(origin), 'adapter_aliases': list(ADAPTER_ALIASES), 'input_key': input_key, 'data': data, 'diagnostic_key':diagnostic_key(trace)},derived=True)
+            tlv_diagnosis = data['rank_info']['distcomm_tlv_diagnostics'] if packed else _diagnose_distcomm(data, trace, cache_dir, rank)
             sequences, stacks, matched = transfer_rank(rank, stage_map.get(rank), row, pp_report, data, external)
             local_reference['sequences'].extend(sequences)
             local_reference['stacks'].update(stacks)
@@ -811,12 +864,15 @@ def collect_timeline_streams(profiling: Path, ranks: list[dict], pp_report: dict
             result['communication_stacks'].update(data['communication_stacks']); result['micro_stacks'].update(data['micro_stacks'])
             result['rank_info'][str(rank)] = data['rank_info']
             print(f'  设备事件 {len(data["events"])}，调用栈 {len(data["stacks"])}', file=sys.stderr, flush=True)
-            result['sources'].append({'rank': rank, 'trace': str(trace), 'fingerprint': signature,
+            if tlv_diagnosis.get('fingerprint'):
+                tlv_diagnosis['fingerprint'] = [public_source_state(item) for item in tlv_diagnosis['fingerprint']]
+            result['sources'].append({'rank': rank, 'trace': str(trace), 'fingerprint': [public_source_state(item) for item in signature],
                                       'framework_tlv': tlv_diagnosis.get('file'), 'tlv_fingerprint': tlv_diagnosis.get('fingerprint')})
-            evidence_stream.write(json.dumps({'rank': rank, 'associations': data['associations'], 'witnesses': data['witnesses'],
-                'unavailable_associations': data.get('unavailable_associations', {}),
-                'torch_dispatch': data.get('launches', {}),
-                'process_metadata': data['process_metadata']}, ensure_ascii=False, separators=(',', ':'), default=str) + '\n')
+            if fast:
+                if not packed:
+                    packed=gzip.compress(evidence_line(rank,data),compresslevel=1,mtime=0)
+                evidence_stream.write(packed)
+            else:evidence_stream.write(evidence_line(rank,data))
     result['events'].sort(key=lambda e: (e['rank'], _d(e['start_us']), e['event_id']))
     result['stats'] = {'event_count': len(result['events']), 'kinds': dict(Counter(e['kind'] for e in result['events'])),
         'stack_count': len(result['stacks']), 'event_stack_status': dict(Counter(e['stack_status'] for e in result['events'])),

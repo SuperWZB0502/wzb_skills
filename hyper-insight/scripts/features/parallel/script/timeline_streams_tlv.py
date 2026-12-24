@@ -10,6 +10,10 @@ import json
 import mmap
 from pathlib import Path
 import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from trace_records import source_state
 
 HEADER = struct.Struct('<HI')
 FIXED = struct.Struct('<5Qi3Hb3?')
@@ -18,7 +22,7 @@ VERSION = 1
 
 
 def _signature(paths):
-    return [{'path': str(p.resolve()), 'size': p.stat().st_size, 'mtime_ns': p.stat().st_mtime_ns} for p in paths]
+    return [source_state(path) for path in paths]
 
 
 def diagnose(folder, expected_names, cache_path=None):

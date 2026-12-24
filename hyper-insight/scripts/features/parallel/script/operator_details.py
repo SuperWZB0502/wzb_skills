@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import ijson
 from workflow_support import load_json, write_json, file_state, digest, lock_file
+from trace_records import public_source_state
 from operator_performance import flops_for_record, collect_hardware, hardware_files
 
 VERSION = 5
@@ -53,6 +54,8 @@ def global_link(a,b,group,rank):
 
 
 def build_details(report,events):
+    from workflow_support import feature_enabled
+    optimize=feature_enabled('PIPELINE')
     records=[];record_ids={};refs={};communications={};sources=[];counts=Counter();kernel_index={};comm_index=defaultdict(list);matrix_index=defaultdict(list);rank_reasons={};groups={}
     for group in report.get('groups',[]):groups[str(group['group_id'])]=group
     # Metadata supplies full group membership even when only some ranks were sampled.
@@ -65,7 +68,7 @@ def build_details(report,events):
                 groups.setdefault(str(identity),{'members':value.get('global_ranks',[])})
         path=folder/'kernel_details.csv';index=defaultdict(list)
         if path.is_file():
-            sources.append({'rank':rank,'kind':'compute_csv',**file_state(path)})
+            sources.append({'rank':rank,'kind':'compute_csv',**public_source_state(file_state(path))})
             with path.open(encoding='utf-8-sig',newline='') as handle:
                 reader=csv.DictReader(handle)
                 for line,row in enumerate(reader,2):
@@ -75,9 +78,13 @@ def build_details(report,events):
                     detail['accelerator_core']=row.get('Accelerator Core','')
                     exported=decimal(row.get('FLOPs',row.get('flops')))
                     if exported is not None and exported>=0:detail['exported_flops']=str(exported)
-                    detail['performance']=flops_for_record(detail)
-                    signature=json.dumps(detail,ensure_ascii=False,sort_keys=True,separators=(',',':'))
-                    if signature not in record_ids:record_ids[signature]=len(records);records.append(detail)
+                    if optimize:signature=tuple(detail.items())
+                    else:
+                        detail['performance']=flops_for_record(detail)
+                        signature=json.dumps(detail,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+                    if signature not in record_ids:
+                        if optimize:detail['performance']=flops_for_record(detail)
+                        record_ids[signature]=len(records);records.append(detail)
                     tolerance=min(D('.001'),D(10)**duration.as_tuple().exponent)
                     index[start].append((row.get('Name',row.get('Op Name','')),str(row.get('Stream ID','')).strip(),str(row.get('Task ID','')).strip(),record_ids[signature],line,step_id(row.get('Step ID','')),duration,tolerance))
             rank_reasons[str(rank)]='CSV行与设备事件未能唯一精确关联'
@@ -85,7 +92,7 @@ def build_details(report,events):
         kernel_index[rank]=index
         path=folder/'communication.json'
         if path.is_file():
-            sources.append({'rank':rank,'kind':'communication_json',**file_state(path)})
+            sources.append({'rank':rank,'kind':'communication_json',**public_source_state(file_state(path))})
             for step,sections in json_numbers(path).items():
                 for section,ops in sections.items():
                     for key,detail in ops.items():
@@ -95,7 +102,7 @@ def build_details(report,events):
                         comm_index[(rank,step_id(step),name)].append((key,group_hash,detail))
         path=folder/'communication_matrix.json'
         if path.is_file():
-            sources.append({'rank':rank,'kind':'communication_matrix_json',**file_state(path)})
+            sources.append({'rank':rank,'kind':'communication_matrix_json',**public_source_state(file_state(path))})
             for step,sections in json_numbers(path).items():
                 for section,ops in sections.items():
                     for key,links in ops.items():
@@ -173,13 +180,14 @@ def collect_details(output_dir):
         folder=Path(source['trace']).parent
         paths.extend(folder/name for name in ('kernel_details.csv','communication.json','communication_matrix.json'))
         if source.get('metadata'):paths.append(Path(source['metadata']))
-    states=[file_state(path) for path in paths];key=digest({'version':VERSION,'sources':states})
+    states=[file_state(path) for path in paths];key=digest({'version':VERSION,'sources':states,'public_sources':1})
     meta=out/'operator_details.meta.json';payload=out/'operator_details_payload.json';result=out/'operator_details.json'
     with lock_file(out/'.operator_details.lock'):
         if meta.exists() and result.exists() and payload.exists():
             saved=load_json(meta)
             if saved.get('key')==key and saved.get('result_state')==file_state(result) and saved.get('payload_state')==file_state(payload):return payload.read_text(),dict(saved['stats'],cache_hit=True)
-        with (out/'unified_report.json').open('rb') as handle:data=build_details(report,ijson.items(handle,'events.item'))
+        from workflow_support import report_events
+        with (out/'unified_report.json').open('rb') as handle:data=build_details(report,report_events(handle))
         if states!=[file_state(path) for path in paths]:raise ValueError('详情来源在解析期间改变，请重试')
         write_json(result,data);encoded=encode_details(data);payload.write_text(encoded)
         write_json(meta,{'key':key,'input_states':states,'result_state':file_state(result),'payload_state':file_state(payload),'stats':data['stats']})

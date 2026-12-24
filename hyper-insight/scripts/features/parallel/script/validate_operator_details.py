@@ -24,8 +24,9 @@ def validate(output_dir):
     if details.get('hardware')!=collect_hardware(pp):fail('hardware peak differs from original per-rank device info')
     for index,record in enumerate(records):
         if record.get('performance')!=flops_for_record(record):fail(f'compute record {index}: FLOPs formula mismatch')
+    from workflow_support import report_events
     with (out/'unified_report.json').open('rb') as handle:
-        for event in ijson.items(handle,'events.item'):
+        for event in report_events(handle):
             identity=event['event_id'];rank=int(event['rank']);step=str(event['step'])
             if event['kind']=='compute':
                 counts['compute_events']+=1

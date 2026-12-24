@@ -1,7 +1,6 @@
 """Read observed DeviceMesh layouts without assuming communicator creation order."""
 import ast
 from collections import Counter, defaultdict
-import gzip
 import json
 from pathlib import Path
 import re
@@ -126,19 +125,15 @@ def exported_group_ids(events, path):
 
 def causal_group_usages(events, index, trace):
     """Correlate HCCL events with CPU annotations using recorded flow endpoints."""
-    from timeline_streams import Node, TrackIndex, _d, _tick
+    from timeline_streams import Node, TrackIndex, _d, _tick, _read_gzip_json, source_state
 
     if not index.is_file() or not trace.is_file():
         return {}
     try:
-        with gzip.open(index,'rt',encoding='utf-8') as stream:
-            raw=json.load(stream)
-        stat=trace.stat()
-        if not any(Path(item['path']).resolve()==trace.resolve() and
-                   item['size']==stat.st_size and item['mtime_ns']==stat.st_mtime_ns
-                   for item in raw['fingerprint']):
+        raw=_read_gzip_json(index)
+        if source_state(trace) not in raw['fingerprint']:
             return {}
-    except (OSError,ValueError,KeyError,TypeError):
+    except (OSError,EOFError,ValueError,KeyError,TypeError):
         return {}
 
     processes=raw['processes']

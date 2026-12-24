@@ -93,15 +93,24 @@ def collect_phase_markers(pp_report, streams, output_dir, ranks=None):
     stream_sources = {int(s['rank']): s for s in streams['sources']}
     for rank, regions in sorted(by_rank.items()):
         cache = output_dir / 'timeline_cache'
-        derived = _read_index(cache / f'rank_{rank}.json.gz')
+        from timeline_streams import derived_path,evidence_part,source_state,_read_gzip_json
+        from trace_records import public_source_state
+        path=derived_path(cache,rank)
+        derived = _read_gzip_json(path,verify_derived=True)
         source = stream_sources[rank]
-        for item in source['fingerprint']:
-            stat = Path(item['path']).stat()
-            if stat.st_size != item['size'] or stat.st_mtime_ns != item['mtime_ns']:
+        for item in derived['fingerprint']:
+            if source_state(Path(item['path'])) != item:
                 raise ValueError(f'Rank {rank}: source changed; run the full workflow')
-        if derived['fingerprint'] != source['fingerprint'] or derived['time_origin_us'] != pp_report['time_origin_us']:
+        if [public_source_state(item) for item in derived['fingerprint']] != source['fingerprint'] or derived['time_origin_us'] != pp_report['time_origin_us']:
             raise ValueError(f'Rank {rank}: phase marker cache does not match current profiling')
         data = derived['data']
+        packed=evidence_part(path,rank,data)
+        def load_proof():
+            from timeline_streams import _acyclic_gc_scope
+            with _acyclic_gc_scope():
+                proof_data=json.loads(gzip.decompress(packed))
+            for field in ('associations','witnesses'):data[field]=proof_data[field]
+        if packed and any(event['rank']==rank and re.fullmatch(r'(?:hcom|hccl)_(?:send|receive)__\d+_\d+_\d+',event['name'],re.I) for event in pp_report['events']):load_proof()
         scheduler_witnesses(pp_report,rank,data)
         windows.update(device_windows(regions, data))
         # CPU optimizer.step and asynchronous Adam device execution have different times.
@@ -125,12 +134,15 @@ def collect_phase_markers(pp_report, streams, output_dir, ranks=None):
         raw_path=cache/f'raw_rank_{rank}.json.gz'
         compact=cache/f'python_rank_{rank}.json.gz'
         raw=None
-        if compact.exists():
+        if packed and not any(region['phase']=='b' for region in regions):
+            from timeline_streams import RAW_INDEX_VERSION,_signature
+            raw={'tracks':[],'names':[],'version':RAW_INDEX_VERSION,'origin':'0','fingerprint':_signature([Path(source['trace'])])}
+        elif compact.exists():
             from timeline_streams import _signature
             candidate=_read_index(compact)
             if candidate.get('source_index_state')==_signature([raw_path]):raw=candidate
         if raw is None:raw=_read_index(raw_path)
-        if raw['fingerprint'] != [s for s in source['fingerprint'] if Path(s['path']).name == 'trace_view.json']:
+        if raw['fingerprint'] != [s for s in derived['fingerprint'] if Path(s['path']).name == 'trace_view.json']:
             raise ValueError(f'Rank {rank}: Python source index does not match current profiling')
         # Shared ingestion stores exact absolute ns; convert only display times.
         # Containment tests stay in one unchanged raw-index coordinate system.
@@ -194,7 +206,8 @@ def collect_phase_markers(pp_report, streams, output_dir, ranks=None):
                 source_pid=marker['pid'],source_tid=marker['tid'],event_ids=[],kernel_count=0,kernel_duration_us='0',
                 evidence_level='framework_optimizer',basis='显式 Optimizer.step 框架区间，非异步设备执行包络'))
         verified = defaultdict(list)
-        witnesses = data['witnesses']
+        if packed and host_replays and 'witnesses' not in data:load_proof()
+        witnesses = data.get('witnesses',{})
         for event in data['events'] if host_replays else ():
             if event['kind'] != 'compute': continue
             proof = data['associations'].get(event['event_id'])

@@ -13,6 +13,7 @@ import time
 
 sys.path.append(str(Path(__file__).resolve().parents[3]))
 from report_lock import output_lock as lock_file
+from trace_records import source_state
 
 class InputProblem(ValueError):
     def __init__(self, message, status='unsupported'):
@@ -34,7 +35,7 @@ def write_json(path, data):
 def file_state(path):
     path=Path(path).expanduser().resolve()
     if not path.is_file():return {'path':str(path),'exists':False}
-    st=path.stat();return {'path':str(path),'size':st.st_size,'mtime_ns':st.st_mtime_ns}
+    return source_state(path)
 
 def digest(value):return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,default=str,separators=(',',':')).encode()).hexdigest()
 

@@ -40,7 +40,7 @@ def refresh(output_dir, force=False):
         row=load_json(cache)
         for item in row['fingerprint']:
             state=file_state(Path(item['path']))
-            if state.get('size')!=item['size'] or state.get('mtime_ns')!=item['mtime_ns']:
+            if state!=item:
                 raise ValueError('原始profiling发生变化，请运行正常分析入口')
         rows.append(row)
     overrides=load_json(out/'domains/audit.json').get('overrides',{}) if (out/'domains/audit.json').exists() else {}
