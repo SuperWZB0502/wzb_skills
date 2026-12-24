@@ -15,6 +15,44 @@ from offline_checks import micro_checks, verify_existing
 
 
 class OfflineTests(unittest.TestCase):
+    def test_resource_limits(self):
+        import worker_budget as budget
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            source=Path(folder)/'trace.json'
+            source.write_text('[]')
+            probe={'ranks':[{'trace':str(source)}]*12}
+            with patch.object(budget,'resources',return_value=(24,80*budget.GIB)),patch.object(budget,'capacity',return_value={'idle':18,'io':16}),patch.dict(os.environ,{'OFFICE_FEATURE_09_ADAPTIVE':'1'}):
+                self.assertEqual(budget.choose(probe)['workers'],12)
+                self.assertEqual(budget.choose(probe,2)['workers'],2)
+                with patch.object(budget,'resources',return_value=(24,budget.GIB)):
+                    self.assertEqual(budget.choose(probe)['limits']['memory'],0)
+                os.environ['OFFICE_FEATURE_09_ADAPTIVE']='0'
+                self.assertEqual(budget.choose(probe)['workers'],8)
+
+    def test_index_and_shard(self):
+        import sys,hashlib
+        from decimal import Decimal
+        with patch.object(sys,'path',[str(Path(__file__).parent/'features/parallel/script'),*sys.path]):
+            from timeline_streams import Node,TrackIndex,evidence_part
+            from fast_json import iter_json_bytes
+            nodes=[Node(0,'1','2',0,100,'outer','cpu_op')]
+            nodes.extend(Node(index,'1','2',Decimal('1.0001'),3,'inner','cpu_op',{'connection_id':index}) for index in (1,2))
+            tree=TrackIndex(nodes)
+            self.assertEqual([node.ordinal for node in tree.contains(2,3)],[0,1,2])
+            self.assertIsNone(tree.point(2)[0])
+            self.assertEqual(tree.point(2,2)[0].ordinal,2)
+            self.assertEqual(tree.point(Decimal('1.00001'))[0].ordinal,0)
+            values={str(index):[{'name':'a','points':[index]}] for index in range(5000)}
+            self.assertEqual(json.loads(b''.join(iter_json_bytes(values))),values)
+            with tempfile.TemporaryDirectory() as folder:
+                target=Path(folder)/'evidence_5.gz'
+                packed=gzip.compress(b'{}');target.write_bytes(packed)
+                data={'evidence_sha256':hashlib.sha256(packed).hexdigest()}
+                self.assertEqual(evidence_part(target,5,data),packed)
+                target.write_bytes(packed[:10])
+                with self.assertRaises(ValueError):evidence_part(target,5,data)
+
     def test_first_run_and_render(self):
         from run_analysis import main as analyze
         with tempfile.TemporaryDirectory() as folder:

@@ -156,6 +156,10 @@ def run(argv=None):
                 if a.reindex:
                     for file in (out/'timeline_cache').glob('raw_rank_*.json.gz'):file.unlink()
                 from parallel_domain_split import main
+                from worker_budget import enabled
+                if enabled('PIPELINE'):
+                    import os
+                    os.environ['HYPERINSIGHT_STREAM_REVISION']=str(time.time_ns()) if a.refresh or a.reindex else analysis_code
                 command=['--profiling',probe['profiling'],'--output-dir',str(out),'--html',str(out/'.analysis.html'),'--allow-partial','--no-html','--workers',str(a.workers),'--log-dir',probe['log_dir']]
                 if a.step:command+=['--step',a.step]
                 if a.domain_roles:command+=['--domain-roles',str(a.domain_roles)]

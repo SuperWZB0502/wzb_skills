@@ -1,9 +1,28 @@
 """Read profiler trace records without shifting original event ordinals."""
 from collections import Counter
 from decimal import Decimal, InvalidOperation
+import hashlib
 import sys
 
 import ijson
+
+counters: Counter[str] = Counter()
+
+
+def source_state(path):
+    path = path.resolve()
+    stat = path.stat()
+    state = {'path': str(path), 'size': stat.st_size, 'mtime_ns': stat.st_mtime_ns,
+             'device': stat.st_dev, 'inode': stat.st_ino}
+    if path.name in ('trace_view.json', 'mindspore.op_range'):
+        state['ctime_ns'] = stat.st_ctime_ns
+    if path.name == 'profiler_metadata.json' or path.match('profiler_info*.json'):
+        state['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return state
+
+
+def public_source_state(state):
+    return {key: state[key] for key in ('path', 'size', 'mtime_ns')}
 
 
 def _timestamp(value):
@@ -22,6 +41,7 @@ def _timestamp(value):
 def iter_trace(path, warnings=None):
     counts = Counter()
     with path.open('rb') as stream:
+        counters['opens']+=1
         first = b''
         while not first:
             chunk = stream.read(4096)
@@ -30,6 +50,7 @@ def iter_trace(path, warnings=None):
             first = chunk.lstrip()
         if first[:1] not in (b'[', b'{'):
             raise ValueError(f'{path} 不是 JSON trace')
+        counters['read_bytes']+=stream.tell()
         stream.seek(0)
         prefix = 'item' if first.startswith(b'[') else 'traceEvents.item'
         try:
@@ -61,6 +82,7 @@ def iter_trace(path, warnings=None):
         except (ValueError, ijson.JSONError) as error:
             raise ValueError(f'{path} trace 解析失败或文件不完整：{error}') from error
         finally:
+            counters['read_bytes']+=stream.tell()
             for reason, count in counts.items():
                 message = f'{path.parent.parent.name}/{path.name}：{count} 条 {reason}'
                 print(f'WARNING {message}', file=sys.stderr)

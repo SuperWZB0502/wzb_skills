@@ -36,8 +36,9 @@ def validate(output_dir,deep=False,communication_only=False):
         marker_ids.update(region.get('display_event_ids',[]))
     marker_events={};adam_events=defaultdict(set)
     actual=Counter();stack_status_counts=Counter();actual_domains=Counter();by_step=defaultdict(Counter);seen=set();stack_ids=set();actual_stacks=set();checked=0
+    from workflow_support import report_events
     with (out/'unified_report.json').open('rb') as handle:
-        for e in ijson.items(handle,'events.item'):
+        for e in report_events(handle):
             identity=e['event_id'];checked+=1
             if identity in seen:errors.append(f'统一事件重复：{identity}')
             seen.add(identity);actual[e['kind']]+=1;by_step[str(e['step'])][e['kind']]+=1

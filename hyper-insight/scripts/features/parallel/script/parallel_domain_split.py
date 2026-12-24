@@ -23,7 +23,7 @@ from pp_enrichment import Collector, enrich_report
 from pp_flow import enrich_micro_flows
 from parallel_domain_registry import DOMAINS as DOMAIN_ORDER
 sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
-from trace_records import iter_trace as iter_events
+from trace_records import iter_trace as iter_events, source_state
 
 FEATURE_DIR=Path(__file__).absolute().parents[1]
 ROOT=FEATURE_DIR.parent
@@ -99,7 +99,7 @@ def discover(profiling,allow_partial=False):
 
 
 def fingerprint(paths):
-    return [{'path':str(p.resolve()),'size':p.stat().st_size,'mtime_ns':p.stat().st_mtime_ns} for p in paths]
+    return [source_state(path) for path in paths]
 
 
 def read_rank(rank,source,cache_path,refresh=False,observer=None):

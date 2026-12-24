@@ -13,6 +13,25 @@ import time
 
 sys.path.append(str(Path(__file__).resolve().parents[3]))
 from report_lock import output_lock as lock_file
+from worker_budget import enabled as feature_enabled,resources
+from trace_records import source_state
+
+_shared: dict[tuple[Path, int, int, int], dict] = {}
+
+def shared_report(path):
+    path=Path(path).resolve()
+    state=path.stat()
+    key=(path,state.st_ino,state.st_size,state.st_mtime_ns,state.st_ctime_ns)
+    if key not in _shared:
+        _shared.clear()
+        if not feature_enabled('PIPELINE') or (resources()[1] or 0)<state.st_size*12:return None
+        _shared[key]=load_json(path)
+    return _shared[key]
+
+def report_events(handle):
+    import ijson
+    report=shared_report(handle.name)
+    return iter(report['events']) if report is not None else ijson.items(handle,'events.item')
 
 class InputProblem(ValueError):
     def __init__(self, message, status='unsupported'):
@@ -36,7 +55,13 @@ def write_json(path, data):
 def file_state(path):
     path=Path(path).expanduser().resolve()
     if not path.is_file():return {'path':str(path),'exists':False}
-    st=path.stat();return {'path':str(path),'size':st.st_size,'mtime_ns':st.st_mtime_ns}
+    state=source_state(path)
+    if path.match('rank_*.json.gz') or path.match('rank_*.json.gz.sha256') or path.match('evidence_*.gz'):
+        checksum=hashlib.sha256()
+        with path.open('rb') as stream:
+            for block in iter(lambda:stream.read(1048576),b''):checksum.update(block)
+        state['sha256']=checksum.hexdigest()
+    return state
 
 def digest(value):return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True,default=str,separators=(',',':')).encode()).hexdigest()
 
@@ -115,6 +140,11 @@ def outputs_state(folder):
     paths=[p for p in folder.iterdir() if p.is_file() and (p.name in owned or p.suffix=='.csv')]
     for name in ('domains','streams'):
         paths.extend(p for p in (folder/name).rglob('*') if p.is_file() and not p.name.startswith('.') and not p.name.endswith('.tmp'))
+    cache=folder/'timeline_cache'
+    if feature_enabled('PIPELINE'):cache=cache/'v2'
+    paths.extend(cache.glob('rank_*.json.gz'))
+    paths.extend(cache.glob('rank_*.json.gz.sha256'))
+    paths.extend(cache.glob('evidence_*.gz'))
     return [file_state(p) for p in sorted(paths)]
 
 def outputs_match(states):return bool(states) and all(file_state(p['path'])==p for p in states)

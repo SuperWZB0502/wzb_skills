@@ -30,6 +30,7 @@ def main(argv=None):
                         help='默认分析全部功能。直接传入文件时默认仅分析算子详情。')
     parser.add_argument('--step', help='仅分析指定 Step')
     parser.add_argument('--workers', type=int, help='逐卡并发数')
+    parser.add_argument('--resource-plan',action='store_true',help='只读预检逐卡资源预算')
     parser.add_argument('--log-dir', type=Path, help='单独保存的训练日志目录')
     parser.add_argument('--framework', choices=('auto', 'hyper-parallel', 'xy-train'))
     parser.add_argument('--launch-script', type=Path, help='只读启动脚本，静态解析引用的配置')
@@ -48,6 +49,7 @@ def main(argv=None):
     output = (args.output_dir or default_output(source)).expanduser().resolve()
     print(f'采集输入 {source}\n解析输出 {output}', flush=True)
     command = ['--profiling', str(source), '--output-dir', str(output), '--features', features]
+    if args.resource_plan:command.append('--resource-plan')
     for name in ('step', 'workers', 'log_dir', 'stack_reference', 'work_dir', 'agent_cli', 'port', 'framework', 'launch_script'):
         value = getattr(args, name)
         if value is not None:

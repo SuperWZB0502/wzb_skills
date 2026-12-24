@@ -14,7 +14,7 @@ import re
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.append(str(Path(__file__).resolve().parents[2] / 'parallel/script'))
-from trace_records import iter_trace as _iter_trace
+from trace_records import iter_trace as _iter_trace, source_state
 
 VERSION = 2
 SHARED = ('CP-Shard', 'TP-EP', 'DP-Replica', 'DP-With-CP', 'GLOBAL')
@@ -53,8 +53,7 @@ def _time(value):
 
 
 def _fingerprint(paths):
-    return [{'path': str(p.resolve()), 'size': p.stat().st_size,
-             'mtime_ns': p.stat().st_mtime_ns} for p in paths]
+    return [source_state(path) for path in paths]
 
 
 class TraceCollector:

@@ -255,6 +255,24 @@ def add_transfers(report,cache):
     def contains(event,task):
         return event['pid']==task['pid'] and D(event['absolute_start_us'])<=D(task['start_us']) and D(task['end_us'])<=D(event['absolute_start_us'])+D(event['duration_us'])+D('.001')
     receiver_waits={rank:receive_waits(raw.get('protocol_tasks',[])) for rank,raw in cache.items()}
+    from bisect import bisect_left,bisect_right
+    import os
+    accelerated=os.getenv('OFFICE_FEATURE_09_PIPELINE','1')=='1'
+    indexes={};wait_index=defaultdict(list)
+    if accelerated:
+        grouped=defaultdict(list)
+        for event in report['events']:
+            grouped[event['group_id'],event['rank'],event['pid']].append(event)
+        for key,values in grouped.items():
+            values.sort(key=lambda item:D(item['absolute_start_us']))
+            starts=[];ends=[]
+            for event in values:
+                starts.append(D(event['absolute_start_us']))
+                finish=starts[-1]+D(event['duration_us'])+D('.001')
+                ends.append(max(ends[-1],finish) if ends else finish)
+            indexes[key]=starts,ends,values
+        for rank,waits in receiver_waits.items():
+            for wait in waits:wait_index[rank,wait['group_id'],wait['receive_bytes']].append(wait)
     for group in report['groups']:
         members=group['members'];by_rank={rank:[e for e in report['events'] if e['rank']==rank and e['group_id']==group['group_id']] for rank in cache}
         for rank,raw in cache.items():
@@ -263,7 +281,11 @@ def add_transfers(report,cache):
                 if task['bytes']<=0:continue
                 peer=resolve_peer(rank,task['src_rank'],task['dst_rank'],members)
                 if peer is None:continue
-                matches=[e for e in by_rank.get(rank,[]) if not e.get('transfer_note') and contains(e,task)]
+                candidates=by_rank.get(rank,[])
+                if accelerated:
+                    starts,ends,values=indexes.get((group['group_id'],rank,task['pid']),([],[],[]))
+                    candidates=values[bisect_left(ends,D(task['end_us'])):bisect_right(starts,D(task['start_us']))]
+                matches=[e for e in candidates if not e.get('transfer_note') and contains(e,task)]
                 if len(matches)!=1:continue
                 source_op=matches[0]
                 if 'batchsendrecv' in source_op.get('op_type','').lower() and task.get('link_type')=='HCCS_SW' and 'megatron' in raw.get('frameworks',[]):
@@ -276,7 +298,7 @@ def add_transfers(report,cache):
                 for target in by_rank.get(remote,[]):
                     if target.get('transfer_note') or target['step']!=source_op['step']:continue
                     waits=[]
-                    for wait in receiver_waits.get(remote,[]):
+                    for wait in (wait_index[remote,group['group_id'],task['bytes']] if accelerated else receiver_waits.get(remote,[])):
                         if wait['group_id']!=group['group_id'] or wait['name'].lower() not in {'notify_wait','notifywait'}:continue
                         who=resolve_peer(remote,wait['src_rank'],wait['dst_rank'],members)
                         if who is None or who['peer_rank']!=rank or not contains(target,wait):continue
