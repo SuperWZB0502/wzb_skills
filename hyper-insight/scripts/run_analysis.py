@@ -167,7 +167,10 @@ def main(argv=None):
     if args.resource_plan:
         if not args.profiling:parser.error('--resource-plan 需要 --profiling')
         try:plan=input_helper().normalize_input(args.profiling,args.log_dir)
-        except ValueError as error:parser.error(str(error))
+        except ValueError as error:
+            root=identify_export(args.profiling.expanduser().resolve())
+            if root is None:parser.error(str(error))
+            plan={"ranks":[{"trace":str(root/"ASCEND_PROFILER_OUTPUT"/"trace_view.json")}]}
         print(json.dumps(choose_workers(plan,args.workers),ensure_ascii=False));return 0
     if not args.output_dir:parser.error('需要 --output-dir')
     out=args.output_dir.expanduser().resolve();html=(args.html or out/'report.html').expanduser().resolve()
